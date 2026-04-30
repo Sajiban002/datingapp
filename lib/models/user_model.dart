@@ -1,42 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 enum Gender { male, female, other }
-enum MoodStatus { happy, sad, angry, flirty, excited }
 enum VerificationStatus { pending, approved, rejected, notSubmitted }
-
-extension MoodStatusExtension on MoodStatus {
-  String get emoji {
-    switch (this) {
-      case MoodStatus.happy:
-        return '😊';
-      case MoodStatus.sad:
-        return '😢';
-      case MoodStatus.angry:
-        return '😠';
-      case MoodStatus.flirty:
-        return '😏';
-      case MoodStatus.excited:
-        return '🤩';
-      default:
-        return '😊';
-    }
-  }
-
-  String get name {
-    switch (this) {
-      case MoodStatus.happy:
-        return 'Счастлив';
-      case MoodStatus.sad:
-        return 'Грустно';
-      case MoodStatus.angry:
-        return 'Сердит';
-      case MoodStatus.flirty:
-        return 'Флиртую';
-      case MoodStatus.excited:
-        return 'Взволнован';
-    }
-  }
-}
 
 extension VerificationStatusExtension on VerificationStatus {
   String get displayName {
@@ -75,24 +40,29 @@ class UserModel {
   final GeoPoint? location;
   final String? city;
 
+  final String? username;
+
+  final String? usernameLower;
+
   final String? avatarUrl;
   final String? coverImageUrl;
   final List<String>? photoAlbum;
 
-  final MoodStatus? currentMood;
-  final String? moodMessage;
+  final List<FavoriteAlbum>? favoriteAlbums;
 
   final bool isProfileComplete;
   final DateTime? createdAt;
   final DateTime? lastActive;
   final bool isOnline;
-  
-  // Поля верификации
+
   final bool isVerified;
   final VerificationStatus verificationStatus;
   final DateTime? verificationSubmittedAt;
   final DateTime? verificationReviewedAt;
   final String? verificationNotes;
+
+  final bool? showNearby;
+  final bool? showOnMap;
 
   UserModel({
     required this.uid,
@@ -102,11 +72,12 @@ class UserModel {
     this.about,
     this.location,
     this.city,
+    this.username,
+    this.usernameLower,
     this.avatarUrl,
     this.coverImageUrl,
     this.photoAlbum,
-    this.currentMood,
-    this.moodMessage,
+    this.favoriteAlbums,
     required this.isProfileComplete,
     this.createdAt,
     this.lastActive,
@@ -116,9 +87,12 @@ class UserModel {
     this.verificationSubmittedAt,
     this.verificationReviewedAt,
     this.verificationNotes,
+    this.showNearby,
+    this.showOnMap,
   });
 
-  String get nameAndAge => name != null && age != null ? '$name, $age' : name ?? 'Без имени';
+  String get nameAndAge =>
+      name != null && age != null ? '$name, $age' : name ?? 'Без имени';
 
   String? get mainPhoto {
     if (avatarUrl != null && avatarUrl!.isNotEmpty) return avatarUrl;
@@ -126,15 +100,14 @@ class UserModel {
     return null;
   }
 
-  String get moodEmoji => currentMood?.emoji ?? '😊';
-  String get moodName => currentMood?.name ?? '';
-  
   String get verificationStatusEmoji => verificationStatus.emoji;
   String get verificationStatusName => verificationStatus.displayName;
-  
-  bool get hasVerificationBadge => isVerified && verificationStatus == VerificationStatus.approved;
 
-  factory UserModel.fromFirestore(DocumentSnapshot<Map<String, dynamic>> snapshot) {
+  bool get hasVerificationBadge =>
+      isVerified && verificationStatus == VerificationStatus.approved;
+
+  factory UserModel.fromFirestore(
+      DocumentSnapshot<Map<String, dynamic>> snapshot) {
     final data = snapshot.data() ?? {};
     return UserModel(
       uid: snapshot.id,
@@ -149,16 +122,18 @@ class UserModel {
       about: data['about'],
       location: data['location'],
       city: data['city'],
+      username: data['username'] as String?,
+      usernameLower: data['usernameLower'] as String?,
       avatarUrl: data['avatarUrl'],
       coverImageUrl: data['coverImageUrl'],
-      photoAlbum: (data['photoAlbum'] as List<dynamic>?)?.map((e) => e.toString()).toList(),
-      currentMood: data['currentMood'] != null
-          ? MoodStatus.values.firstWhere(
-              (e) => e.toString() == 'MoodStatus.${data['currentMood']}',
-              orElse: () => MoodStatus.happy,
-            )
-          : null,
-      moodMessage: data['moodMessage'],
+      photoAlbum: (data['photoAlbum'] as List<dynamic>?)
+          ?.map((e) => e.toString())
+          .toList(),
+      favoriteAlbums: (data['favoriteAlbums'] as List<dynamic>?)
+          ?.map((e) => FavoriteAlbum.fromMap(
+                Map<String, dynamic>.from(e as Map),
+              ))
+          .toList(),
       isProfileComplete: data['isProfileComplete'] ?? false,
       createdAt: (data['createdAt'] as Timestamp?)?.toDate(),
       lastActive: (data['lastActive'] as Timestamp?)?.toDate(),
@@ -166,13 +141,19 @@ class UserModel {
       isVerified: data['isVerified'] ?? false,
       verificationStatus: data['verificationStatus'] != null
           ? VerificationStatus.values.firstWhere(
-              (e) => e.toString() == 'VerificationStatus.${data['verificationStatus']}',
+              (e) =>
+                  e.toString() ==
+                  'VerificationStatus.${data['verificationStatus']}',
               orElse: () => VerificationStatus.notSubmitted,
             )
           : VerificationStatus.notSubmitted,
-      verificationSubmittedAt: (data['verificationSubmittedAt'] as Timestamp?)?.toDate(),
-      verificationReviewedAt: (data['verificationReviewedAt'] as Timestamp?)?.toDate(),
+      verificationSubmittedAt:
+          (data['verificationSubmittedAt'] as Timestamp?)?.toDate(),
+      verificationReviewedAt:
+          (data['verificationReviewedAt'] as Timestamp?)?.toDate(),
       verificationNotes: data['verificationNotes'],
+      showNearby: data['showNearby'] as bool?,
+      showOnMap: data['showOnMap'] as bool?,
     );
   }
 
@@ -184,24 +165,31 @@ class UserModel {
       if (about != null) "about": about,
       if (location != null) "location": location,
       if (city != null) "city": city,
+      if (username != null) "username": username,
+      if (usernameLower != null) "usernameLower": usernameLower,
       if (avatarUrl != null) "avatarUrl": avatarUrl,
       if (coverImageUrl != null) "coverImageUrl": coverImageUrl,
       if (photoAlbum != null) "photoAlbum": photoAlbum,
-      if (currentMood != null) "currentMood": currentMood.toString().split('.').last,
-      if (moodMessage != null) "moodMessage": moodMessage,
+      if (favoriteAlbums != null)
+        "favoriteAlbums": favoriteAlbums!.map((a) => a.toMap()).toList(),
       "isProfileComplete": isProfileComplete,
       if (createdAt != null) "createdAt": Timestamp.fromDate(createdAt!),
       if (lastActive != null) "lastActive": Timestamp.fromDate(lastActive!),
       "isOnline": isOnline,
       "isVerified": isVerified,
       "verificationStatus": verificationStatus.toString().split('.').last,
-      if (verificationSubmittedAt != null) "verificationSubmittedAt": Timestamp.fromDate(verificationSubmittedAt!),
-      if (verificationReviewedAt != null) "verificationReviewedAt": Timestamp.fromDate(verificationReviewedAt!),
+      if (verificationSubmittedAt != null)
+        "verificationSubmittedAt":
+            Timestamp.fromDate(verificationSubmittedAt!),
+      if (verificationReviewedAt != null)
+        "verificationReviewedAt":
+            Timestamp.fromDate(verificationReviewedAt!),
       if (verificationNotes != null) "verificationNotes": verificationNotes,
+      if (showNearby != null) "showNearby": showNearby,
+      if (showOnMap != null) "showOnMap": showOnMap,
     };
   }
-  
-  /// Создает копию объекта с измененными полями
+
   UserModel copyWith({
     String? uid,
     String? name,
@@ -210,11 +198,12 @@ class UserModel {
     String? about,
     GeoPoint? location,
     String? city,
+    String? username,
+    String? usernameLower,
     String? avatarUrl,
     String? coverImageUrl,
     List<String>? photoAlbum,
-    MoodStatus? currentMood,
-    String? moodMessage,
+    List<FavoriteAlbum>? favoriteAlbums,
     bool? isProfileComplete,
     DateTime? createdAt,
     DateTime? lastActive,
@@ -224,6 +213,8 @@ class UserModel {
     DateTime? verificationSubmittedAt,
     DateTime? verificationReviewedAt,
     String? verificationNotes,
+    bool? showNearby,
+    bool? showOnMap,
   }) {
     return UserModel(
       uid: uid ?? this.uid,
@@ -233,26 +224,63 @@ class UserModel {
       about: about ?? this.about,
       location: location ?? this.location,
       city: city ?? this.city,
+      username: username ?? this.username,
+      usernameLower: usernameLower ?? this.usernameLower,
       avatarUrl: avatarUrl ?? this.avatarUrl,
       coverImageUrl: coverImageUrl ?? this.coverImageUrl,
       photoAlbum: photoAlbum ?? this.photoAlbum,
-      currentMood: currentMood ?? this.currentMood,
-      moodMessage: moodMessage ?? this.moodMessage,
+      favoriteAlbums: favoriteAlbums ?? this.favoriteAlbums,
       isProfileComplete: isProfileComplete ?? this.isProfileComplete,
       createdAt: createdAt ?? this.createdAt,
       lastActive: lastActive ?? this.lastActive,
       isOnline: isOnline ?? this.isOnline,
       isVerified: isVerified ?? this.isVerified,
       verificationStatus: verificationStatus ?? this.verificationStatus,
-      verificationSubmittedAt: verificationSubmittedAt ?? this.verificationSubmittedAt,
-      verificationReviewedAt: verificationReviewedAt ?? this.verificationReviewedAt,
+      verificationSubmittedAt:
+          verificationSubmittedAt ?? this.verificationSubmittedAt,
+      verificationReviewedAt:
+          verificationReviewedAt ?? this.verificationReviewedAt,
       verificationNotes: verificationNotes ?? this.verificationNotes,
+      showNearby: showNearby ?? this.showNearby,
+      showOnMap: showOnMap ?? this.showOnMap,
     );
   }
 }
 
-/// Модель запроса на верификацию
-/// Для будущей системы верификации с админ-панелью
+class FavoriteAlbum {
+  final String name;
+  final String artist;
+  final String? imageUrl;
+  final String? mbid;
+  final String? url;
+
+  const FavoriteAlbum({
+    required this.name,
+    required this.artist,
+    this.imageUrl,
+    this.mbid,
+    this.url,
+  });
+
+  String get key => '${artist.toLowerCase()}::${name.toLowerCase()}';
+
+  Map<String, dynamic> toMap() => {
+        'name': name,
+        'artist': artist,
+        if (imageUrl != null) 'imageUrl': imageUrl,
+        if (mbid != null) 'mbid': mbid,
+        if (url != null) 'url': url,
+      };
+
+  factory FavoriteAlbum.fromMap(Map<String, dynamic> m) => FavoriteAlbum(
+        name: (m['name'] ?? '') as String,
+        artist: (m['artist'] ?? '') as String,
+        imageUrl: m['imageUrl'] as String?,
+        mbid: m['mbid'] as String?,
+        url: m['url'] as String?,
+      );
+}
+
 class VerificationRequest {
   final String userId;
   final String? selfieUrl;
@@ -276,7 +304,8 @@ class VerificationRequest {
     this.documentType,
   });
 
-  factory VerificationRequest.fromFirestore(DocumentSnapshot<Map<String, dynamic>> snapshot) {
+  factory VerificationRequest.fromFirestore(
+      DocumentSnapshot<Map<String, dynamic>> snapshot) {
     final data = snapshot.data() ?? {};
     return VerificationRequest(
       userId: data['userId'] ?? snapshot.id,

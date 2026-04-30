@@ -1,65 +1,18 @@
-// widgets/profile_card.dart
 
-import 'package:dating_app/constants/colors.dart';
 import 'package:dating_app/models/user_model.dart';
 import 'package:dating_app/pages/user_info_page.dart';
+import 'package:dating_app/theme/app_colors.dart';
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 
-class ProfileCard extends StatefulWidget {
+class ProfileCard extends StatelessWidget {
   final UserModel user;
-  final bool isLocalImage; // <--- ИЗ НОВОГО КОДА: для выбора типа изображения
+  final bool isLocalImage;
 
   const ProfileCard({
     Key? key,
     required this.user,
-    this.isLocalImage = false, // <--- ИЗ НОВОГО КОДА: значение по умолчанию
+    this.isLocalImage = false,
   }) : super(key: key);
-
-  @override
-  State<ProfileCard> createState() => _ProfileCardState();
-}
-
-class _ProfileCardState extends State<ProfileCard> with SingleTickerProviderStateMixin {
-  late AnimationController _pulseController;
-  late Animation<double> _pulseAnimation;
-
-  @override
-  void initState() {
-    super.initState();
-    _pulseController = AnimationController(
-      duration: const Duration(milliseconds: 1500),
-      vsync: this,
-    )..repeat(reverse: true);
-
-    _pulseAnimation = Tween<double>(begin: 1.0, end: 1.15).animate(
-      CurvedAnimation(parent: _pulseController, curve: Curves.easeInOut),
-    );
-  }
-
-  @override
-  void dispose() {
-    _pulseController.dispose();
-    super.dispose();
-  }
-
-  // Метод для определения цвета настроения из старого кода
-  Color _getMoodColor() {
-    switch (widget.user.currentMood) {
-      case MoodStatus.happy:
-        return ColorConstants.brightGreen;
-      case MoodStatus.sad:
-        return ColorConstants.brightBlue;
-      case MoodStatus.angry:
-        return ColorConstants.favorite;
-      case MoodStatus.flirty:
-        return ColorConstants.brightPink;
-      case MoodStatus.excited:
-        return ColorConstants.star;
-      default:
-        return ColorConstants.brightGreen;
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -68,75 +21,40 @@ class _ProfileCardState extends State<ProfileCard> with SingleTickerProviderStat
         Navigator.push(
           context,
           MaterialPageRoute(
-            builder: (context) => UserInfoPage(user: widget.user),
+            builder: (context) => UserInfoPage(user: user),
           ),
         );
       },
       child: Container(
-        margin: const EdgeInsets.symmetric(horizontal: 16),
+        margin: const EdgeInsets.symmetric(horizontal: 12),
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(28),
+          borderRadius: BorderRadius.circular(24),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withOpacity(0.25),
-              spreadRadius: 3,
-              blurRadius: 20,
-              offset: const Offset(0, 10),
+              color: Colors.black.withOpacity(0.08),
+              blurRadius: 24,
+              offset: const Offset(0, 12),
             ),
           ],
         ),
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(28),
+          borderRadius: BorderRadius.circular(24),
           child: Stack(
+            fit: StackFit.expand,
             children: [
-              // Главное изображение
-              Positioned.fill(
-                child: _buildMainImage(), // <--- ВЫЗЫВАЕМ ОБНОВЛЕННЫЙ МЕТОД
-              ),
-
-              // Улучшенный градиент для читаемости текста
-              Positioned.fill(
-                child: Container(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: [
-                        Colors.transparent,
-                        Colors.black.withOpacity(0.1),
-                        Colors.black.withOpacity(0.85),
-                      ],
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      stops: const [0.5, 0.75, 1.0],
-                    ),
-                  ),
+              _buildMainImage(),
+              _buildOverlay(),
+              if (user.isOnline)
+                const Positioned(
+                  top: 16,
+                  right: 16,
+                  child: _OnlineDot(),
                 ),
-              ),
-
-              // Анимированный индикатор "Online"
-              if (widget.user.isOnline)
-                Positioned(
-                  top: 20,
-                  right: 20,
-                  child: ScaleTransition(
-                    scale: _pulseAnimation,
-                    child: _buildOnlineBadge(),
-                  ),
-                ),
-
-              // Значок настроения
-              if (widget.user.currentMood != null)
-                Positioned(
-                  top: 20,
-                  left: 20,
-                  child: _buildMoodBadge(),
-                ),
-
-              // Вся текстовая информация о пользователе
               Positioned(
-                bottom: 0,
-                left: 0,
-                right: 0,
-                child: _buildUserInfo(),
+                left: 20,
+                right: 20,
+                bottom: 20,
+                child: _buildUserInfo(context),
               ),
             ],
           ),
@@ -145,206 +63,209 @@ class _ProfileCardState extends State<ProfileCard> with SingleTickerProviderStat
     );
   }
 
-  /// ОБЪЕДИНЕННЫЙ МЕТОД для отображения изображения
-  /// Он использует логику из "нового" кода, но встраивается в структуру "старого"
   Widget _buildMainImage() {
-    final String? imageUrl = widget.user.mainPhoto;
+    final String? imageUrl = user.mainPhoto;
 
-    // Случай 1: У пользователя нет фото
     if (imageUrl == null || imageUrl.isEmpty) {
       return Container(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            colors: [ColorConstants.favorite, ColorConstants.star],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
-        ),
-        child: Center(
-          child: Icon(Icons.person_rounded, size: 120, color: Colors.white.withOpacity(0.7)),
+        color: AppColors.surfaceAlt,
+        child: const Center(
+          child:
+              Icon(Icons.person_rounded, size: 96, color: AppColors.textMuted),
         ),
       );
     }
 
-    // Случай 2: Фото из локальных ассетов (для демо-пользователей)
-    if (widget.isLocalImage) {
+    if (isLocalImage) {
       return Image.asset(
         imageUrl,
         fit: BoxFit.cover,
-        errorBuilder: (context, error, stackTrace) {
-          // Плейсхолдер на случай ошибки, даже для локального файла
-          return Container(color: Colors.grey[300], child: const Center(child: Icon(Icons.broken_image, size: 80)));
-        },
+        errorBuilder: (_, __, ___) => Container(
+          color: AppColors.surfaceAlt,
+          child: const Center(
+            child: Icon(Icons.broken_image_rounded,
+                size: 64, color: AppColors.textMuted),
+          ),
+        ),
       );
     }
 
-    // Случай 3: Фото из сети (основной) с индикатором загрузки и обработкой ошибок
     return Image.network(
       imageUrl,
       fit: BoxFit.cover,
       loadingBuilder: (context, child, progress) {
         if (progress == null) return child;
         return Container(
-          color: Colors.grey[900],
-          child: Center(
-            child: CircularProgressIndicator(color: ColorConstants.favorite),
+          color: AppColors.surfaceAlt,
+          child: const Center(
+            child: CircularProgressIndicator(color: AppColors.brand),
           ),
         );
       },
-      errorBuilder: (context, error, stackTrace) {
-        return Container(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: [ColorConstants.favorite, ColorConstants.star],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-          ),
-          child: Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(Icons.error_outline, size: 80, color: Colors.white.withOpacity(0.7)),
-                const SizedBox(height: 16),
-                Text('Ошибка загрузки фото', style: GoogleFonts.poppins(color: Colors.white70)),
-              ],
-            ),
-          ),
-        );
-      },
+      errorBuilder: (_, __, ___) => Container(
+        color: AppColors.surfaceAlt,
+        child: const Center(
+          child: Icon(Icons.error_outline_rounded,
+              size: 64, color: AppColors.textMuted),
+        ),
+      ),
     );
   }
 
-  // Вся нижняя часть карточки (без изменений из старого кода)
-  Widget _buildUserInfo() {
-    return Container(
-      padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
+  Widget _buildOverlay() {
+    return IgnorePointer(
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            colors: [
+              Colors.transparent,
+              Colors.black.withOpacity(0.55),
+            ],
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            stops: const [0.55, 1.0],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildUserInfo(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Flexible(
+              child: Text(
+                user.nameAndAge,
+                style: Theme.of(context)
+                    .textTheme
+                    .headlineSmall
+                    ?.copyWith(
+                      color: Colors.white,
+                      fontWeight: FontWeight.w700,
+                    ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            const SizedBox(width: 6),
+            if (user.hasVerificationBadge)
+              const Icon(Icons.verified_rounded,
+                  color: Colors.white, size: 22),
+          ],
+        ),
+        const SizedBox(height: 6),
+        _MiniVerificationLabel(verified: user.hasVerificationBadge),
+        if (user.city != null && user.city!.isNotEmpty) ...[
+          const SizedBox(height: 4),
           Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              Expanded(
+              const Icon(Icons.location_on_rounded,
+                  color: Colors.white70, size: 16),
+              const SizedBox(width: 4),
+              Flexible(
                 child: Text(
-                  widget.user.nameAndAge,
-                  style: GoogleFonts.poppins(
-                    color: Colors.white,
-                    fontSize: 34,
-                    fontWeight: FontWeight.bold,
-                    shadows: [Shadow(blurRadius: 10.0, color: Colors.black.withOpacity(0.7))],
-                  ),
+                  user.city!,
+                  style: const TextStyle(color: Colors.white70, fontSize: 14),
                 ),
               ),
-              if (widget.user.isVerified) ...[
-                const SizedBox(width: 12),
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(colors: [ColorConstants.star, ColorConstants.brightBlue]),
-                    shape: BoxShape.circle,
-                    boxShadow: [BoxShadow(color: ColorConstants.star.withOpacity(0.5), blurRadius: 12)],
-                  ),
-                  child: const Icon(Icons.verified_rounded, color: Colors.white, size: 22),
-                ),
-              ],
             ],
           ),
-          const SizedBox(height: 12),
-          if (widget.user.city != null)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              decoration: BoxDecoration(
-                color: Colors.white.withOpacity(0.15),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: Colors.white.withOpacity(0.3)),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.location_on_rounded, color: Colors.white, size: 18),
-                  const SizedBox(width: 6),
-                  Text(
-                    widget.user.city!,
-                    style: GoogleFonts.poppins(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w500),
-                  ),
-                ],
-              ),
+        ],
+        if (user.about != null && user.about!.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Text(
+            user.about!,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 14,
+              height: 1.4,
             ),
-          const SizedBox(height: 16),
-          if (widget.user.about != null)
-            Text(
-              widget.user.about!,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: GoogleFonts.poppins(color: Colors.white.withOpacity(0.95), fontSize: 14, height: 1.5),
-            ),
-          const SizedBox(height: 20),
-          Center(
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              decoration: BoxDecoration(
-                color: Colors.black.withOpacity(0.25),
-                borderRadius: BorderRadius.circular(25),
-                border: Border.all(color: Colors.white.withOpacity(0.3)),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.touch_app_rounded, color: Colors.white, size: 16),
-                  const SizedBox(width: 8),
-                  Text(
-                    'Нажмите для подробностей',
-                    style: GoogleFonts.poppins(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
-                  ),
-                ],
-              ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _OnlineDot extends StatelessWidget {
+  const _OnlineDot({Key? key}) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: const [
+          _Dot(color: AppColors.online),
+          SizedBox(width: 6),
+          Text(
+            'Онлайн',
+            style: TextStyle(
+              color: AppColors.textPrimary,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
             ),
           ),
         ],
       ),
     );
   }
+}
 
-  // Значок "Online" (без изменений из старого кода)
-  Widget _buildOnlineBadge() {
+class _Dot extends StatelessWidget {
+  final Color color;
+  const _Dot({Key? key, required this.color}) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-      decoration: BoxDecoration(
-        color: ColorConstants.active,
-        borderRadius: BorderRadius.circular(25),
-        border: Border.all(color: Colors.white, width: 2),
-        boxShadow: [BoxShadow(color: ColorConstants.active.withOpacity(0.6), blurRadius: 12)],
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(width: 10, height: 10, decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle)),
-          const SizedBox(width: 8),
-          Text('Online', style: GoogleFonts.poppins(color: Colors.white, fontSize: 13, fontWeight: FontWeight.bold)),
-        ],
-      ),
+      width: 8,
+      height: 8,
+      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
     );
   }
+}
 
-  // Значок настроения (без изменений из старого кода)
-  Widget _buildMoodBadge() {
+class _MiniVerificationLabel extends StatelessWidget {
+  final bool verified;
+  const _MiniVerificationLabel({required this.verified});
+
+  @override
+  Widget build(BuildContext context) {
+    final icon =
+        verified ? Icons.verified_rounded : Icons.shield_outlined;
+    final text = verified ? 'Верифицирован' : 'Не верифицирован';
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(25),
-        boxShadow: [BoxShadow(color: _getMoodColor().withOpacity(0.5), blurRadius: 15)],
+        color: Colors.white.withOpacity(0.18),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: Colors.white.withOpacity(0.35)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(widget.user.moodEmoji, style: const TextStyle(fontSize: 22)),
-          const SizedBox(width: 8),
+          Icon(icon, size: 12, color: Colors.white),
+          const SizedBox(width: 4),
           Text(
-            widget.user.moodName,
-            style: GoogleFonts.poppins(color: _getMoodColor(), fontWeight: FontWeight.bold, fontSize: 14),
+            text,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 11,
+              fontWeight: FontWeight.w500,
+            ),
           ),
         ],
       ),

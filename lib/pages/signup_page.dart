@@ -1,13 +1,13 @@
-// lib/pages/signup_page.dart
 
-import 'package:flutter/material.dart';
-import 'package:dating_app/constants/colors.dart';
+import 'dart:convert';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dating_app/pages/login_page.dart';
 import 'package:dating_app/pages/profile_setup_page.dart';
+import 'package:dating_app/theme/app_colors.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
-import 'dart:convert';
 
 class SignupPage extends StatefulWidget {
   const SignupPage({super.key});
@@ -23,14 +23,14 @@ class _SignupPageState extends State<SignupPage> {
   final _confirmPasswordController = TextEditingController();
   final _verificationCodeController = TextEditingController();
   final _formKey = GlobalKey<FormState>();
-  
+
   bool _isPasswordVisible = false;
   bool _isConfirmPasswordVisible = false;
   bool _isLoading = false;
   bool _codeSent = false;
   bool _codeVerified = false;
-  
-  static const String VERIFICATION_SERVER = 'http://localhost:5000';
+
+  static const String verificationServer = 'http://localhost:5000';
 
   @override
   void dispose() {
@@ -42,51 +42,43 @@ class _SignupPageState extends State<SignupPage> {
     super.dispose();
   }
 
-  void _showErrorSnackBar(String message) {
+  void _toast(String msg, {bool isError = false}) {
     if (!mounted) return;
+    final scheme = Theme.of(context).colorScheme;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(message),
-        backgroundColor: Colors.red.shade400,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        duration: const Duration(seconds: 3),
+        content: Text(
+          msg,
+          style: TextStyle(color: scheme.surface),
+        ),
+        backgroundColor:
+            isError ? AppColors.error : scheme.onSurface,
       ),
     );
   }
 
-  void _showSuccessSnackBar(String message) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        backgroundColor: Colors.green.shade400,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-        duration: const Duration(seconds: 2),
-      ),
-    );
+  String _mapAuthError(FirebaseAuthException e) {
+    switch (e.code) {
+      case 'weak-password':
+        return 'Слишком слабый пароль';
+      case 'email-already-in-use':
+        return 'Email уже зарегистрирован';
+      case 'invalid-email':
+        return 'Неверный формат email';
+      default:
+        return e.message ?? 'Произошла ошибка';
+    }
   }
 
   Future<void> _sendVerificationCode() async {
     if (!_formKey.currentState!.validate()) return;
 
     final email = _emailController.text.trim();
-    
-    try {
-      final methods = await FirebaseAuth.instance.fetchSignInMethodsForEmail(email);
-      if (methods.isNotEmpty) {
-        _showErrorSnackBar("Email уже зарегистрирован");
-        return;
-      }
-    } catch (e) {
-    }
 
     setState(() => _isLoading = true);
-
     try {
       final response = await http.post(
-        Uri.parse('$VERIFICATION_SERVER/api/send-verification-code'),
+        Uri.parse('$verificationServer/api/send-verification-code'),
         headers: {'Content-Type': 'application/json'},
         body: json.encode({'email': email}),
       );
@@ -95,17 +87,18 @@ class _SignupPageState extends State<SignupPage> {
         final data = json.decode(response.body);
         if (data['success'] == true) {
           setState(() => _codeSent = true);
-          _showSuccessSnackBar('Код отправлен на $email');
+          _toast('Код отправлен на $email');
         } else {
-          _showErrorSnackBar(data['error'] ?? 'Ошибка отправки кода');
+          _toast(data['error'] ?? 'Ошибка отправки кода', isError: true);
         }
       } else {
-        _showErrorSnackBar('Не удалось отправить код. Проверьте сервер.');
+        _toast('Не удалось отправить код. Проверьте сервер.',
+            isError: true);
       }
     } catch (e) {
-      _showErrorSnackBar('Ошибка связи с сервером: $e');
+      _toast('Ошибка связи с сервером: $e', isError: true);
     } finally {
-      setState(() => _isLoading = false);
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
@@ -114,423 +107,290 @@ class _SignupPageState extends State<SignupPage> {
     final code = _verificationCodeController.text.trim();
 
     if (code.length != 6) {
-      _showErrorSnackBar('Код должен содержать 6 цифр');
+      _toast('Код должен содержать 6 цифр', isError: true);
       return;
     }
 
     setState(() => _isLoading = true);
-
     try {
       final response = await http.post(
-        Uri.parse('$VERIFICATION_SERVER/api/verify-code'),
+        Uri.parse('$verificationServer/api/verify-code'),
         headers: {'Content-Type': 'application/json'},
         body: json.encode({'email': email, 'code': code}),
       );
-
       final data = json.decode(response.body);
-
       if (response.statusCode == 200 && data['success'] == true) {
         setState(() => _codeVerified = true);
-        _showSuccessSnackBar('✅ Email подтвержден!');
+        _toast('Email подтверждён');
       } else {
-        _showErrorSnackBar(data['error'] ?? 'Неверный код');
+        _toast(data['error'] ?? 'Неверный код', isError: true);
       }
     } catch (e) {
-      _showErrorSnackBar('Ошибка проверки кода: $e');
+      _toast('Ошибка проверки кода: $e', isError: true);
     } finally {
-      setState(() => _isLoading = false);
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
   Future<void> _signUp() async {
     if (!_codeVerified) {
-      _showErrorSnackBar('Сначала подтвердите email');
+      _toast('Сначала подтвердите email', isError: true);
       return;
     }
-
     if (!_formKey.currentState!.validate()) return;
-
     if (_passwordController.text != _confirmPasswordController.text) {
-      _showErrorSnackBar("Пароли не совпадают");
+      _toast('Пароли не совпадают', isError: true);
       return;
     }
 
     setState(() => _isLoading = true);
-
     try {
-      UserCredential userCredential = await FirebaseAuth.instance.createUserWithEmailAndPassword(
+      final userCredential =
+          await FirebaseAuth.instance.createUserWithEmailAndPassword(
         email: _emailController.text.trim(),
         password: _passwordController.text.trim(),
       );
-      
+
       if (userCredential.user != null && mounted) {
-        await FirebaseFirestore.instance.collection('users').doc(userCredential.user!.uid).set({
+        await FirebaseFirestore.instance
+            .collection('users')
+            .doc(userCredential.user!.uid)
+            .set({
           'name': _nameController.text.trim(),
           'email': _emailController.text.trim(),
           'createdAt': FieldValue.serverTimestamp(),
-          'isEmailVerified': true, 
+          'isEmailVerified': true,
           'isProfileComplete': false,
         });
 
-        _showSuccessSnackBar("Аккаунт успешно создан!");
+        _toast('Аккаунт создан');
 
-        await Future.delayed(const Duration(milliseconds: 500));
+        await Future.delayed(const Duration(milliseconds: 400));
 
         if (mounted) {
           Navigator.of(context).pushAndRemoveUntil(
-            MaterialPageRoute(builder: (context) => const ProfileSetupPage()),
+            MaterialPageRoute(builder: (_) => const ProfileSetupPage()),
             (route) => false,
           );
         }
       }
     } on FirebaseAuthException catch (e) {
       if (!mounted) return;
-      
-      String message = "Ошибка регистрации";
-      if (e.code == 'weak-password') {
-        message = "Слишком слабый пароль";
-      } else if (e.code == 'email-already-in-use') {
-        message = "Email уже зарегистрирован";
-      } else if (e.code == 'invalid-email') {
-        message = "Неверный формат email";
-      } else {
-        message = e.message ?? "Произошла ошибка";
-      }
-      _showErrorSnackBar(message);
-      
-      // Удаляем созданного пользователя если что-то пошло не так
+      _toast(_mapAuthError(e), isError: true);
       try {
         await FirebaseAuth.instance.currentUser?.delete();
       } catch (_) {}
-      
     } catch (e) {
       if (!mounted) return;
-      _showErrorSnackBar("Неожиданная ошибка: $e");
-      print("Signup error: $e");
+      _toast('Ошибка: $e', isError: true);
     } finally {
-      if (mounted) {
-        setState(() => _isLoading = false);
-      }
+      if (mounted) setState(() => _isLoading = false);
     }
   }
 
-  Widget _buildInputField(
-    String hint,
-    IconData icon,
-    TextEditingController controller, {
-    bool obscure = false,
-    bool isPassword = false,
-    VoidCallback? onVisibilityToggle,
-    bool? isVisible,
-    String? Function(String?)? validator,
-    TextInputType? keyboardType,
-  }) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.15),
-        borderRadius: BorderRadius.circular(15),
-      ),
-      child: TextFormField(
-        controller: controller,
-        obscureText: obscure && !isVisible!,
-        style: const TextStyle(color: Colors.white),
-        validator: validator,
-        keyboardType: keyboardType,
-        decoration: InputDecoration(
-          hintText: hint,
-          hintStyle: TextStyle(color: Colors.white.withOpacity(0.6)),
-          prefixIcon: Icon(icon, color: Colors.white),
-          suffixIcon: isPassword
-              ? IconButton(
-                  icon: Icon(
-                    isVisible! ? Icons.visibility : Icons.visibility_off,
-                    color: Colors.white,
-                  ),
-                  onPressed: onVisibilityToggle,
-                )
-              : null,
-          border: InputBorder.none,
-          contentPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
-          errorStyle: const TextStyle(color: Colors.white),
-        ),
-      ),
-    );
+  String get _primaryButtonLabel {
+    if (!_codeSent) return 'Отправить код';
+    if (!_codeVerified) return 'Проверить код';
+    return 'Создать аккаунт';
+  }
+
+  VoidCallback? get _primaryButtonOnPressed {
+    if (_isLoading) return null;
+    if (!_codeSent) return _sendVerificationCode;
+    if (!_codeVerified) return _verifyCode;
+    return _signUp;
   }
 
   @override
   Widget build(BuildContext context) {
-    final gradientColor1 = hexToColor('#FF0D45');
-    final gradientColor2 = hexToColor('#99082A');
-
+    final scheme = Theme.of(context).colorScheme;
     return Scaffold(
-      body: Container(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            colors: [gradientColor1, gradientColor2],
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-          ),
-        ),
-        child: SafeArea(
-          child: Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(24.0),
-              child: Form(
-                key: _formKey,
-                child: Column(
+      appBar: AppBar(
+        elevation: 0,
+        iconTheme: IconThemeData(color: scheme.onSurface),
+      ),
+      body: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+          child: Form(
+            key: _formKey,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Создать аккаунт',
+                  style:
+                      Theme.of(context).textTheme.headlineMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  _codeSent
+                      ? (_codeVerified
+                          ? 'Email подтверждён — придумайте пароль'
+                          : 'Введите код из письма')
+                      : 'Несколько шагов и вы в приложении',
+                  style: TextStyle(
+                      fontSize: 15,
+                      color: scheme.onSurface.withOpacity(0.65)),
+                ),
+                const SizedBox(height: 28),
+                TextFormField(
+                  controller: _nameController,
+                  decoration: InputDecoration(
+                    hintText: 'Имя',
+                    prefixIcon: Icon(Icons.person_outline,
+                        color: scheme.onSurface.withOpacity(0.45)),
+                  ),
+                  validator: (value) {
+                    if (value == null || value.isEmpty) return 'Введите имя';
+                    if (value.length < 2) return 'Минимум 2 символа';
+                    return null;
+                  },
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _emailController,
+                  keyboardType: TextInputType.emailAddress,
+                  decoration: InputDecoration(
+                    hintText: 'Email',
+                    prefixIcon: Icon(Icons.email_outlined,
+                        color: scheme.onSurface.withOpacity(0.45)),
+                  ),
+                  validator: (value) {
+                    if (value == null || value.isEmpty) {
+                      return 'Введите email';
+                    }
+                    if (!value.contains('@')) {
+                      return 'Введите корректный email';
+                    }
+                    return null;
+                  },
+                ),
+                if (_codeSent && !_codeVerified) ...[
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _verificationCodeController,
+                    keyboardType: TextInputType.number,
+                    maxLength: 6,
+                    decoration: InputDecoration(
+                      hintText: 'Код из письма (6 цифр)',
+                      prefixIcon: Icon(Icons.security_outlined,
+                          color: scheme.onSurface.withOpacity(0.45)),
+                      counterText: '',
+                    ),
+                    validator: (value) {
+                      if (value == null || value.isEmpty) return 'Введите код';
+                      if (value.length != 6) return '6 цифр';
+                      return null;
+                    },
+                  ),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton(
+                      onPressed: _isLoading ? null : _sendVerificationCode,
+                      child: const Text('Отправить код повторно'),
+                    ),
+                  ),
+                ],
+                if (_codeVerified) ...[
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _passwordController,
+                    obscureText: !_isPasswordVisible,
+                    decoration: InputDecoration(
+                      hintText: 'Пароль',
+                      prefixIcon: Icon(Icons.lock_outline,
+                          color: scheme.onSurface.withOpacity(0.45)),
+                      suffixIcon: IconButton(
+                        icon: Icon(
+                          _isPasswordVisible
+                              ? Icons.visibility_outlined
+                              : Icons.visibility_off_outlined,
+                          color: scheme.onSurface.withOpacity(0.45),
+                        ),
+                        onPressed: () => setState(
+                            () => _isPasswordVisible = !_isPasswordVisible),
+                      ),
+                    ),
+                    validator: (value) {
+                      if (value == null || value.isEmpty) {
+                        return 'Введите пароль';
+                      }
+                      if (value.length < 6) return 'Минимум 6 символов';
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _confirmPasswordController,
+                    obscureText: !_isConfirmPasswordVisible,
+                    decoration: InputDecoration(
+                      hintText: 'Повторите пароль',
+                      prefixIcon: Icon(Icons.lock_outline,
+                          color: scheme.onSurface.withOpacity(0.45)),
+                      suffixIcon: IconButton(
+                        icon: Icon(
+                          _isConfirmPasswordVisible
+                              ? Icons.visibility_outlined
+                              : Icons.visibility_off_outlined,
+                          color: scheme.onSurface.withOpacity(0.45),
+                        ),
+                        onPressed: () => setState(() =>
+                            _isConfirmPasswordVisible =
+                                !_isConfirmPasswordVisible),
+                      ),
+                    ),
+                    validator: (value) {
+                      if (value == null || value.isEmpty) {
+                        return 'Подтвердите пароль';
+                      }
+                      if (value != _passwordController.text) {
+                        return 'Пароли не совпадают';
+                      }
+                      return null;
+                    },
+                  ),
+                ],
+                const SizedBox(height: 24),
+                ElevatedButton(
+                  onPressed: _primaryButtonOnPressed,
+                  child: _isLoading
+                      ? const SizedBox(
+                          height: 22,
+                          width: 22,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.5,
+                            color: Colors.white,
+                          ),
+                        )
+                      : Text(_primaryButtonLabel),
+                ),
+                const SizedBox(height: 20),
+                Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Container(
-                      padding: const EdgeInsets.all(20),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withOpacity(0.2),
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(
-                        Icons.favorite,
-                        size: 60,
-                        color: Colors.white,
-                      ),
-                    ),
-                    const SizedBox(height: 40),
-                    const Text(
-                      'Create Account',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 36,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
                     Text(
-                      _codeSent 
-                          ? (_codeVerified 
-                              ? 'Email подтвержден ✅' 
-                              : 'Введите код из письма')
-                          : 'Sign up to start your love story',
-                      style: const TextStyle(
-                        color: Colors.white70,
-                        fontSize: 16,
-                      ),
+                      'Уже есть аккаунт? ',
+                      style: TextStyle(
+                          color: scheme.onSurface.withOpacity(0.65)),
                     ),
-                    const SizedBox(height: 40),
-                    
-                    _buildInputField(
-                      'Full Name',
-                      Icons.person_outline,
-                      _nameController,
-                      validator: (value) {
-                        if (value == null || value.isEmpty) {
-                          return 'Введите имя';
-                        }
-                        if (value.length < 2) {
-                          return 'Имя должно быть минимум 2 символа';
-                        }
-                        return null;
-                      },
-                    ),
-                    const SizedBox(height: 20),
-                    
-                    _buildInputField(
-                      'Email',
-                      Icons.email_outlined,
-                      _emailController,
-                      keyboardType: TextInputType.emailAddress,
-                      validator: (value) {
-                        if (value == null || value.isEmpty) {
-                          return 'Введите email';
-                        }
-                        if (!value.contains('@')) {
-                          return 'Введите корректный email';
-                        }
-                        return null;
-                      },
-                    ),
-                    
-                    if (_codeSent && !_codeVerified) ...[
-                      const SizedBox(height: 20),
-                      _buildInputField(
-                        'Код верификации (6 цифр)',
-                        Icons.security,
-                        _verificationCodeController,
-                        keyboardType: TextInputType.number,
-                        validator: (value) {
-                          if (value == null || value.isEmpty) {
-                            return 'Введите код';
-                          }
-                          if (value.length != 6) {
-                            return 'Код должен быть 6 цифр';
-                          }
-                          return null;
-                        },
-                      ),
-                      const SizedBox(height: 20),
-                      SizedBox(
-                        width: double.infinity,
-                        height: 56,
-                        child: ElevatedButton(
-                          onPressed: _isLoading ? null : _verifyCode,
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: Colors.white,
-                            disabledBackgroundColor: Colors.white.withOpacity(0.6),
-                            elevation: 8,
-                            shadowColor: Colors.black26,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(30),
-                            ),
-                          ),
-                          child: _isLoading
-                              ? SizedBox(
-                                  height: 24,
-                                  width: 24,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2.5,
-                                    valueColor: AlwaysStoppedAnimation<Color>(gradientColor2),
-                                  ),
-                                )
-                              : Text(
-                                  'ПРОВЕРИТЬ КОД',
-                                  style: TextStyle(
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.bold,
-                                    color: gradientColor2,
-                                  ),
-                                ),
-                        ),
-                      ),
-                      const SizedBox(height: 15),
-                      TextButton(
-                        onPressed: _isLoading ? null : _sendVerificationCode,
-                        child: const Text(
-                          'Отправить код повторно',
-                          style: TextStyle(
-                            color: Colors.white,
-                            decoration: TextDecoration.underline,
-                            decorationColor: Colors.white,
-                          ),
-                        ),
-                      ),
-                    ],
-                    
-                    if (_codeVerified) ...[
-                      const SizedBox(height: 20),
-                      _buildInputField(
-                        'Password',
-                        Icons.lock_outline,
-                        _passwordController,
-                        obscure: true,
-                        isPassword: true,
-                        isVisible: _isPasswordVisible,
-                        onVisibilityToggle: () {
-                          setState(() => _isPasswordVisible = !_isPasswordVisible);
-                        },
-                        validator: (value) {
-                          if (value == null || value.isEmpty) {
-                            return 'Введите пароль';
-                          }
-                          if (value.length < 6) {
-                            return 'Пароль должен быть минимум 6 символов';
-                          }
-                          return null;
-                        },
-                      ),
-                      const SizedBox(height: 20),
-                      _buildInputField(
-                        'Confirm Password',
-                        Icons.lock_outline,
-                        _confirmPasswordController,
-                        obscure: true,
-                        isPassword: true,
-                        isVisible: _isConfirmPasswordVisible,
-                        onVisibilityToggle: () {
-                          setState(() => _isConfirmPasswordVisible = !_isConfirmPasswordVisible);
-                        },
-                        validator: (value) {
-                          if (value == null || value.isEmpty) {
-                            return 'Подтвердите пароль';
-                          }
-                          if (value != _passwordController.text) {
-                            return 'Пароли не совпадают';
-                          }
-                          return null;
-                        },
-                      ),
-                    ],
-                    
-                    const SizedBox(height: 40),
-                    
-                    SizedBox(
-                      width: double.infinity,
-                      height: 56,
-                      child: ElevatedButton(
-                        onPressed: _isLoading ? null : () {
-                          if (!_codeSent) {
-                            _sendVerificationCode();
-                          } else if (_codeVerified) {
-                            _signUp();
-                          }
-                        },
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.white,
-                          disabledBackgroundColor: Colors.white.withOpacity(0.6),
-                          elevation: 8,
-                          shadowColor: Colors.black26,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(30),
-                          ),
-                        ),
-                        child: _isLoading
-                            ? SizedBox(
-                                height: 24,
-                                width: 24,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2.5,
-                                  valueColor: AlwaysStoppedAnimation<Color>(gradientColor2),
-                                ),
-                              )
-                            : Text(
-                                !_codeSent 
-                                    ? 'ОТПРАВИТЬ КОД' 
-                                    : (_codeVerified ? 'СОЗДАТЬ АККАУНТ' : 'ПРОВЕРИТЬ КОД'),
-                                style: TextStyle(
-                                  fontSize: 18,
-                                  fontWeight: FontWeight.bold,
-                                  color: gradientColor2,
-                                ),
-                              ),
-                      ),
-                    ),
-                    const SizedBox(height: 30),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        const Text(
-                          "Already have an account? ",
-                          style: TextStyle(color: Colors.white70, fontSize: 16),
-                        ),
-                        GestureDetector(
-                          onTap: _isLoading ? null : () {
-                            Navigator.pushReplacement(
-                              context,
-                              MaterialPageRoute(builder: (context) => const LoginPage()),
-                            );
-                          },
-                          child: Text(
-                            "Sign in",
-                            style: TextStyle(
-                              color: _isLoading ? Colors.white38 : Colors.white,
-                              fontSize: 16,
-                              fontWeight: FontWeight.bold,
-                              decoration: TextDecoration.underline,
-                              decorationColor: _isLoading ? Colors.white38 : Colors.white,
-                            ),
-                          ),
-                        ),
-                      ],
+                    TextButton(
+                      onPressed: _isLoading
+                          ? null
+                          : () {
+                              Navigator.pushReplacement(
+                                context,
+                                MaterialPageRoute(
+                                    builder: (_) => const LoginPage()),
+                              );
+                            },
+                      child: const Text('Войти'),
                     ),
                   ],
                 ),
-              ),
+              ],
             ),
           ),
         ),

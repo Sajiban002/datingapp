@@ -1,4 +1,3 @@
-// lib/widgets/map_user_card.dart
 
 import 'package:flutter/material.dart';
 import 'package:dating_app/constants/colors.dart';
@@ -42,13 +41,10 @@ class MapUserCard extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // Верхняя часть с фото
           _buildPhotoSection(),
           
-          // Информация о пользователе
           _buildInfoSection(),
           
-          // Кнопки действий (только для других пользователей)
           if (!isCurrentUser) _buildActionButtons(),
         ],
       ),
@@ -60,7 +56,6 @@ class MapUserCard extends StatelessWidget {
       onTap: onProfileTap,
       child: Stack(
         children: [
-          // Фото
           ClipRRect(
             borderRadius: const BorderRadius.vertical(
               top: Radius.circular(24),
@@ -80,7 +75,6 @@ class MapUserCard extends StatelessWidget {
             ),
           ),
 
-          // Градиент снизу
           Positioned(
             bottom: 0,
             left: 0,
@@ -100,7 +94,6 @@ class MapUserCard extends StatelessWidget {
             ),
           ),
 
-          // Бейдж текущего пользователя
           if (isCurrentUser)
             Positioned(
               top: 16,
@@ -148,7 +141,6 @@ class MapUserCard extends StatelessWidget {
               ),
             ),
 
-          // Верификация
           if (user.hasVerificationBadge && !isCurrentUser)
             Positioned(
               top: 16,
@@ -174,7 +166,6 @@ class MapUserCard extends StatelessWidget {
               ),
             ),
 
-          // Расстояние
           if (distanceKm != null && !isCurrentUser)
             Positioned(
               bottom: 16,
@@ -233,7 +224,6 @@ class MapUserCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Имя и возраст
           Row(
             children: [
               Expanded(
@@ -264,7 +254,6 @@ class MapUserCard extends StatelessWidget {
 
           const SizedBox(height: 8),
 
-          // Город
           Row(
             children: [
               Icon(
@@ -283,40 +272,6 @@ class MapUserCard extends StatelessWidget {
             ],
           ),
 
-          // Настроение
-          if (user.currentMood != null) ...[
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 12,
-                vertical: 6,
-              ),
-              decoration: BoxDecoration(
-                color: hexToColor('#FF0D45').withOpacity(0.1),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    user.moodEmoji,
-                    style: const TextStyle(fontSize: 16),
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    user.moodName,
-                    style: TextStyle(
-                      color: hexToColor('#FF0D45'),
-                      fontWeight: FontWeight.w600,
-                      fontSize: 14,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-
-          // О себе
           if (user.about != null && user.about!.isNotEmpty) ...[
             const SizedBox(height: 12),
             Text(
@@ -403,7 +358,6 @@ class MapUserCard extends StatelessWidget {
   }
 }
 
-/// Компактная карточка для списка пользователей
 class CompactMapUserCard extends StatelessWidget {
   final UserModel user;
   final double? distanceKm;
@@ -428,7 +382,6 @@ class CompactMapUserCard extends StatelessWidget {
           padding: const EdgeInsets.all(12),
           child: Row(
             children: [
-              // Аватарка
               Stack(
                 children: [
                   Container(
@@ -474,7 +427,6 @@ class CompactMapUserCard extends StatelessWidget {
 
               const SizedBox(width: 12),
 
-              // Информация
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -515,7 +467,6 @@ class CompactMapUserCard extends StatelessWidget {
                 ),
               ),
 
-              // Расстояние
               if (distanceKm != null)
                 Container(
                   padding: const EdgeInsets.symmetric(

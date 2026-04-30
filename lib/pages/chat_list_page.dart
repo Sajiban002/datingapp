@@ -1,10 +1,14 @@
-// lib/pages/chat_list_page.dart
 
-import 'package:dating_app/constants/colors.dart';
+import 'dart:async';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dating_app/models/chat_model.dart';
 import 'package:dating_app/models/like_request_model.dart';
 import 'package:dating_app/pages/chat_page.dart';
+import 'package:dating_app/pages/friends_search_page.dart';
 import 'package:dating_app/services/firestore_service.dart';
+import 'package:dating_app/services/moderation_service.dart';
+import 'package:dating_app/theme/app_colors.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -19,40 +23,134 @@ class ChatListPage extends StatefulWidget {
 
 class _ChatListPageState extends State<ChatListPage> {
   final FirestoreService _firestoreService = FirestoreService();
+  final ModerationService _moderationService = ModerationService();
   final String? currentUserId = FirebaseAuth.instance.currentUser?.uid;
+
+  Set<String> _hiddenUids = const {};
+  StreamSubscription<Set<String>>? _hiddenSub;
 
   @override
   void initState() {
     super.initState();
     timeago.setLocaleMessages('ru', timeago.RuMessages());
+    final uid = currentUserId;
+    if (uid != null) {
+      _hiddenSub = _moderationService.watchHiddenUids(uid).listen((set) {
+        if (!mounted) return;
+        setState(() => _hiddenUids = set);
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _hiddenSub?.cancel();
+    super.dispose();
+  }
+
+  Future<bool> _confirmOpenChatWith(String otherUserId) async {
+    try {
+      final doc = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(otherUserId)
+          .get();
+      final verified = doc.data()?['isVerified'] == true;
+      if (verified) return true;
+    } catch (_) {
+    }
+
+    if (!mounted) return false;
+    final proceed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+        ),
+        title: Row(
+          children: const [
+            Icon(Icons.shield_outlined, color: AppColors.warning),
+            SizedBox(width: 10),
+            Expanded(child: Text('Профиль не верифицирован')),
+          ],
+        ),
+        content: const Text(
+          'Этот пользователь не прошёл проверку личности. '
+          'Будьте внимательны: не делитесь личными данными и будьте осторожны. '
+          'Продолжить общение?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Отмена'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Продолжить'),
+          ),
+        ],
+      ),
+    );
+    return proceed ?? false;
   }
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final dividerColor = Theme.of(context).dividerColor;
     return DefaultTabController(
       length: 2,
       child: Scaffold(
-        backgroundColor: ColorConstants.lightGrey,
+        backgroundColor: scheme.surface,
         appBar: AppBar(
-          backgroundColor: Colors.white,
+          backgroundColor: scheme.surface,
+          surfaceTintColor: scheme.surface,
+          foregroundColor: scheme.onSurface,
           elevation: 0,
           title: Text(
             'Сообщения',
             style: GoogleFonts.poppins(
               fontSize: 24,
               fontWeight: FontWeight.bold,
-              color: ColorConstants.secondary,
+              color: scheme.onSurface,
             ),
           ),
-          bottom: TabBar(
-            labelColor: ColorConstants.favorite,
-            unselectedLabelColor: Colors.grey,
-            indicatorColor: ColorConstants.favorite,
-            labelStyle: GoogleFonts.poppins(fontWeight: FontWeight.w600),
-            tabs: const [
-              Tab(text: 'ЗАПРОСЫ'),
-              Tab(text: 'ЧАТЫ'),
-            ],
+          actions: [
+            IconButton(
+              tooltip: 'Найти друзей по нику',
+              icon: const Icon(Icons.person_add_alt_1_rounded,
+                  color: AppColors.brand),
+              onPressed: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const FriendsSearchPage(),
+                  ),
+                );
+              },
+            ),
+            const SizedBox(width: 4),
+          ],
+          bottom: PreferredSize(
+            preferredSize: const Size.fromHeight(49),
+            child: Container(
+              decoration: BoxDecoration(
+                color: scheme.surface,
+                border: Border(
+                  bottom: BorderSide(color: dividerColor),
+                ),
+              ),
+              child: TabBar(
+                labelColor: AppColors.brand,
+                unselectedLabelColor: scheme.onSurface.withOpacity(0.5),
+                indicatorColor: AppColors.brand,
+                labelStyle:
+                    GoogleFonts.poppins(fontWeight: FontWeight.w600),
+                tabs: const [
+                  Tab(text: 'ЗАПРОСЫ'),
+                  Tab(text: 'ЧАТЫ'),
+                ],
+              ),
+            ),
           ),
         ),
         body: TabBarView(
@@ -70,12 +168,15 @@ class _ChatListPageState extends State<ChatListPage> {
       return const Center(child: Text('Ошибка: пользователь не найден.'));
     }
 
+    final scheme = Theme.of(context).colorScheme;
+    final secondary = scheme.onSurface.withOpacity(0.65);
+    final muted = scheme.onSurface.withOpacity(0.45);
     return StreamBuilder<List<LikeRequestModel>>(
       stream: _firestoreService.getIncomingLikeRequestsStream(currentUserId!),
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
-          return Center(
-            child: CircularProgressIndicator(color: ColorConstants.favorite),
+          return const Center(
+            child: CircularProgressIndicator(color: AppColors.brand),
           );
         }
         if (snapshot.hasError) {
@@ -83,13 +184,13 @@ class _ChatListPageState extends State<ChatListPage> {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(Icons.error_outline, size: 64, color: Colors.grey[400]),
+                Icon(Icons.error_outline, size: 64, color: muted),
                 const SizedBox(height: 16),
                 Text(
                   'Произошла ошибка',
                   style: GoogleFonts.poppins(
                     fontSize: 18,
-                    color: Colors.grey[600],
+                    color: secondary,
                   ),
                 ),
               ],
@@ -104,14 +205,14 @@ class _ChatListPageState extends State<ChatListPage> {
                 Icon(
                   Icons.inbox_outlined,
                   size: 80,
-                  color: Colors.grey[300],
+                  color: muted,
                 ),
                 const SizedBox(height: 16),
                 Text(
                   'У вас пока нет новых запросов',
                   style: GoogleFonts.poppins(
                     fontSize: 18,
-                    color: Colors.grey[600],
+                    color: secondary,
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -120,7 +221,7 @@ class _ChatListPageState extends State<ChatListPage> {
                   textAlign: TextAlign.center,
                   style: GoogleFonts.poppins(
                     fontSize: 14,
-                    color: Colors.grey[500],
+                    color: muted,
                   ),
                 ),
               ],
@@ -128,7 +229,9 @@ class _ChatListPageState extends State<ChatListPage> {
           );
         }
 
-        final requests = snapshot.data!;
+        final requests = snapshot.data!
+            .where((r) => !_hiddenUids.contains(r.senderId))
+            .toList();
 
         return ListView.builder(
           padding: const EdgeInsets.all(12),
@@ -143,24 +246,20 @@ class _ChatListPageState extends State<ChatListPage> {
   }
 
   Widget _buildRequestCard(LikeRequestModel request) {
+    final scheme = Theme.of(context).colorScheme;
+    final dividerColor = Theme.of(context).dividerColor;
+    final secondary = scheme.onSurface.withOpacity(0.65);
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: scheme.surface,
         borderRadius: BorderRadius.circular(16),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
+        border: Border.all(color: dividerColor),
       ),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Row(
           children: [
-            // Аватар
             Stack(
               children: [
                 Container(
@@ -169,7 +268,7 @@ class _ChatListPageState extends State<ChatListPage> {
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     border: Border.all(
-                      color: ColorConstants.favorite,
+                      color: AppColors.brand,
                       width: 2,
                     ),
                   ),
@@ -190,9 +289,9 @@ class _ChatListPageState extends State<ChatListPage> {
                   child: Container(
                     padding: const EdgeInsets.all(4),
                     decoration: BoxDecoration(
-                      color: ColorConstants.favorite,
+                      color: AppColors.brand,
                       shape: BoxShape.circle,
-                      border: Border.all(color: Colors.white, width: 2),
+                      border: Border.all(color: scheme.surface, width: 2),
                     ),
                     child: const Icon(
                       Icons.favorite,
@@ -204,7 +303,6 @@ class _ChatListPageState extends State<ChatListPage> {
               ],
             ),
             const SizedBox(width: 16),
-            // Информация
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -214,7 +312,7 @@ class _ChatListPageState extends State<ChatListPage> {
                     style: GoogleFonts.poppins(
                       fontSize: 18,
                       fontWeight: FontWeight.bold,
-                      color: ColorConstants.secondary,
+                      color: scheme.onSurface,
                     ),
                   ),
                   const SizedBox(height: 4),
@@ -222,7 +320,7 @@ class _ChatListPageState extends State<ChatListPage> {
                     'хочет с вами общаться!',
                     style: GoogleFonts.poppins(
                       fontSize: 14,
-                      color: Colors.grey[600],
+                      color: secondary,
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -259,7 +357,8 @@ class _ChatListPageState extends State<ChatListPage> {
                             }
                           },
                           style: ElevatedButton.styleFrom(
-                            backgroundColor: ColorConstants.favorite,
+                            backgroundColor: AppColors.brand,
+                            foregroundColor: Colors.white,
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(12),
                             ),
@@ -280,7 +379,8 @@ class _ChatListPageState extends State<ChatListPage> {
                             _firestoreService.declineLikeRequest(request.id);
                           },
                           style: OutlinedButton.styleFrom(
-                            side: BorderSide(color: Colors.grey[300]!),
+                            foregroundColor: scheme.onSurface,
+                            side: BorderSide(color: dividerColor),
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(12),
                             ),
@@ -290,7 +390,7 @@ class _ChatListPageState extends State<ChatListPage> {
                             'Отклонить',
                             style: GoogleFonts.poppins(
                               fontWeight: FontWeight.w600,
-                              color: Colors.grey[700],
+                              color: secondary,
                             ),
                           ),
                         ),
@@ -311,12 +411,15 @@ class _ChatListPageState extends State<ChatListPage> {
       return const Center(child: Text('Ошибка: пользователь не найден.'));
     }
 
+    final scheme = Theme.of(context).colorScheme;
+    final secondary = scheme.onSurface.withOpacity(0.65);
+    final muted = scheme.onSurface.withOpacity(0.45);
     return StreamBuilder<List<ChatModel>>(
       stream: _firestoreService.getChatsStream(currentUserId!),
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
-          return Center(
-            child: CircularProgressIndicator(color: ColorConstants.favorite),
+          return const Center(
+            child: CircularProgressIndicator(color: AppColors.brand),
           );
         }
         if (snapshot.hasError) {
@@ -324,13 +427,13 @@ class _ChatListPageState extends State<ChatListPage> {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(Icons.error_outline, size: 64, color: Colors.grey[400]),
+                Icon(Icons.error_outline, size: 64, color: muted),
                 const SizedBox(height: 16),
                 Text(
                   'Произошла ошибка',
                   style: GoogleFonts.poppins(
                     fontSize: 18,
-                    color: Colors.grey[600],
+                    color: secondary,
                   ),
                 ),
               ],
@@ -345,14 +448,14 @@ class _ChatListPageState extends State<ChatListPage> {
                 Icon(
                   Icons.chat_bubble_outline,
                   size: 80,
-                  color: Colors.grey[300],
+                  color: muted,
                 ),
                 const SizedBox(height: 16),
                 Text(
                   'У вас пока нет активных чатов',
                   style: GoogleFonts.poppins(
                     fontSize: 18,
-                    color: Colors.grey[600],
+                    color: secondary,
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -361,7 +464,7 @@ class _ChatListPageState extends State<ChatListPage> {
                   textAlign: TextAlign.center,
                   style: GoogleFonts.poppins(
                     fontSize: 14,
-                    color: Colors.grey[500],
+                    color: muted,
                   ),
                 ),
               ],
@@ -369,7 +472,10 @@ class _ChatListPageState extends State<ChatListPage> {
           );
         }
 
-        final chats = snapshot.data!;
+        final chats = snapshot.data!.where((c) {
+          final other = c.getOtherUserId(currentUserId!);
+          return !_hiddenUids.contains(other);
+        }).toList();
 
         return ListView.builder(
           padding: const EdgeInsets.all(12),
@@ -384,10 +490,13 @@ class _ChatListPageState extends State<ChatListPage> {
   }
 
   Widget _buildChatCard(ChatModel chat) {
+    final scheme = Theme.of(context).colorScheme;
+    final dividerColor = Theme.of(context).dividerColor;
+    final secondary = scheme.onSurface.withOpacity(0.65);
+    final muted = scheme.onSurface.withOpacity(0.45);
     final otherUserId = chat.getOtherUserId(currentUserId!);
     final unreadCount = chat.getUnreadCount(currentUserId!);
-    
-    // Получаем данные другого пользователя из кэша
+
     final otherUserData = chat.participantsData?[otherUserId];
     final otherUserName = otherUserData?['name'] ?? 'Пользователь';
     final otherUserAvatar = otherUserData?['avatarUrl'] ?? '';
@@ -395,20 +504,16 @@ class _ChatListPageState extends State<ChatListPage> {
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       decoration: BoxDecoration(
-        color: Colors.white,
+        color: scheme.surface,
         borderRadius: BorderRadius.circular(16),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
+        border: Border.all(color: dividerColor),
       ),
       child: Material(
         color: Colors.transparent,
         child: InkWell(
-          onTap: () {
+          onTap: () async {
+            final ok = await _confirmOpenChatWith(otherUserId);
+            if (!ok || !mounted) return;
             Navigator.push(
               context,
               MaterialPageRoute(
@@ -426,7 +531,6 @@ class _ChatListPageState extends State<ChatListPage> {
             padding: const EdgeInsets.all(16),
             child: Row(
               children: [
-                // Аватар
                 Stack(
                   children: [
                     Container(
@@ -436,8 +540,8 @@ class _ChatListPageState extends State<ChatListPage> {
                         shape: BoxShape.circle,
                         border: Border.all(
                           color: unreadCount > 0
-                              ? ColorConstants.favorite
-                              : Colors.grey[300]!,
+                              ? AppColors.brand
+                              : dividerColor,
                           width: 2,
                         ),
                       ),
@@ -459,9 +563,10 @@ class _ChatListPageState extends State<ChatListPage> {
                         child: Container(
                           padding: const EdgeInsets.all(6),
                           decoration: BoxDecoration(
-                            color: ColorConstants.favorite,
+                            color: AppColors.brand,
                             shape: BoxShape.circle,
-                            border: Border.all(color: Colors.white, width: 2),
+                            border:
+                                Border.all(color: scheme.surface, width: 2),
                           ),
                           child: Text(
                             unreadCount > 9 ? '9+' : '$unreadCount',
@@ -476,7 +581,6 @@ class _ChatListPageState extends State<ChatListPage> {
                   ],
                 ),
                 const SizedBox(width: 16),
-                // Информация о чате
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -488,7 +592,7 @@ class _ChatListPageState extends State<ChatListPage> {
                           fontWeight: unreadCount > 0
                               ? FontWeight.bold
                               : FontWeight.w600,
-                          color: ColorConstants.secondary,
+                          color: scheme.onSurface,
                         ),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -499,8 +603,8 @@ class _ChatListPageState extends State<ChatListPage> {
                         style: GoogleFonts.poppins(
                           fontSize: 14,
                           color: unreadCount > 0
-                              ? ColorConstants.secondary
-                              : Colors.grey[600],
+                              ? scheme.onSurface
+                              : secondary,
                           fontWeight: unreadCount > 0
                               ? FontWeight.w500
                               : FontWeight.normal,
@@ -512,7 +616,6 @@ class _ChatListPageState extends State<ChatListPage> {
                   ),
                 ),
                 const SizedBox(width: 8),
-                // Время
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
@@ -523,7 +626,7 @@ class _ChatListPageState extends State<ChatListPage> {
                       ),
                       style: GoogleFonts.poppins(
                         fontSize: 12,
-                        color: Colors.grey[500],
+                        color: muted,
                       ),
                     ),
                   ],
@@ -537,12 +640,13 @@ class _ChatListPageState extends State<ChatListPage> {
   }
 
   Widget _buildDefaultAvatar() {
+    final scheme = Theme.of(context).colorScheme;
     return Container(
-      color: Colors.grey[300],
+      color: scheme.surfaceContainerHighest,
       child: Icon(
         Icons.person,
         size: 32,
-        color: Colors.grey[600],
+        color: scheme.onSurface.withOpacity(0.45),
       ),
     );
   }

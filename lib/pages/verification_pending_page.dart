@@ -1,4 +1,5 @@
-// lib/pages/verification_pending_page.dart
+
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -18,7 +19,8 @@ class _VerificationPendingPageState extends State<VerificationPendingPage> with 
   late AnimationController _animationController;
   late Animation<double> _pulseAnimation;
   bool _hasShownRejectionDialog = false;
-  
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _statusSub;
+
   @override
   void initState() {
     super.initState();
@@ -36,6 +38,7 @@ class _VerificationPendingPageState extends State<VerificationPendingPage> with 
 
   @override
   void dispose() {
+    _statusSub?.cancel();
     _animationController.dispose();
     super.dispose();
   }
@@ -44,7 +47,7 @@ class _VerificationPendingPageState extends State<VerificationPendingPage> with 
     final user = FirebaseAuth.instance.currentUser;
     if (user == null) return;
 
-    FirebaseFirestore.instance
+    _statusSub = FirebaseFirestore.instance
         .collection('users')
         .doc(user.uid)
         .snapshots()
@@ -69,6 +72,7 @@ class _VerificationPendingPageState extends State<VerificationPendingPage> with 
           }
         });
       }
+    }, onError: (e) {
     });
   }
   
@@ -241,7 +245,6 @@ class _VerificationPendingPageState extends State<VerificationPendingPage> with 
             children: [
               const SizedBox(height: 40),
               
-              // Анимированная иконка
               ScaleTransition(
                 scale: _pulseAnimation,
                 child: Container(
@@ -285,7 +288,6 @@ class _VerificationPendingPageState extends State<VerificationPendingPage> with 
               
               const SizedBox(height: 40),
               
-              // Информационные карточки
               _buildInfoCard(
                 icon: Icons.security,
                 title: 'Безопасность',
@@ -313,7 +315,6 @@ class _VerificationPendingPageState extends State<VerificationPendingPage> with 
               
               const SizedBox(height: 40),
               
-              // Кнопка "Пропустить"
               Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(

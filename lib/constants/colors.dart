@@ -1,40 +1,42 @@
+
 import 'package:flutter/material.dart';
+import 'package:dating_app/theme/app_colors.dart';
 
 class ColorConstants {
-  
-  static Color primaryColor = hexToColor('#4E4B6F');
-  static Color secondary = hexToColor('#16123D');
+  static Color primaryColor = AppColors.textPrimary;
+  static Color secondary = AppColors.textPrimary;
 
-  static Color close = hexToColor('#A29FBE');
-  static Color star = hexToColor('#4DD5FF');
-  static Color favorite = hexToColor('#FF636B');
-  static Color active = hexToColor('#15D374');
+  static Color close = AppColors.textMuted;
+  static Color star = AppColors.info;
+  static Color favorite = AppColors.brand;
+  static Color active = AppColors.success;
 
-  static Color lightOrange = hexToColor('#FFE9E6');
-  static Color brightOrange = hexToColor('#FF6F59');
+  static Color lightGrey = AppColors.surfaceAlt;
 
-  static Color lightBlue = hexToColor('#E5F7FF');
-  static Color brightBlue = hexToColor('#33C0FF');
+  static Color lightOrange = AppColors.brandSoft;
+  static Color brightOrange = AppColors.brand;
 
-  static Color lightOrange1 = hexToColor('#FFF2E5');
-  static Color brightOrange1 = hexToColor('#FF9933');
+  static Color lightBlue = const Color(0xFFE9F1FB);
+  static Color brightBlue = AppColors.info;
 
-  static Color lightPurple = hexToColor('#E5ECFF');
-  static Color brightPurple = hexToColor('#5985FF');
+  static Color lightOrange1 = AppColors.brandSoft;
+  static Color brightOrange1 = AppColors.brand;
 
-  static Color lightPurple1 = hexToColor('#F2E5FF');
-  static Color brightPurple1 = hexToColor('#9933FF');
-  static Color lightGrey = hexToColor('#F5F5F5'); 
+  static Color lightPurple = AppColors.surfaceAlt;
+  static Color brightPurple = AppColors.textSecondary;
 
-  static Color lightGreen = hexToColor('#E0FFFF');
-  static Color brightGreen = hexToColor('#12B2B2');
+  static Color lightPurple1 = AppColors.surfaceAlt;
+  static Color brightPurple1 = AppColors.textSecondary;
 
-  static Color lightPink = hexToColor('#FFE5EE');
-  static Color brightPink = hexToColor('#FF3377');
+  static Color lightGreen = const Color(0xFFE7F5EE);
+  static Color brightGreen = AppColors.success;
+
+  static Color lightPink = AppColors.brandSoft;
+  static Color brightPink = AppColors.brand;
 }
 
 Color hexToColor(String hex) {
   assert(RegExp(r'^#([0-9a-fA-F]{6})|([0-9a-fA-F]{8})$').hasMatch(hex));
-
-  return Color(int.parse(hex.substring(1), radix: 16) + (hex.length == 7 ? 0xFF000000 : 0x00000000));
+  return Color(int.parse(hex.substring(1), radix: 16) +
+      (hex.length == 7 ? 0xFF000000 : 0x00000000));
 }

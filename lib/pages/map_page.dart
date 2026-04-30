@@ -1,17 +1,21 @@
-// lib/pages/map_page.dart
 
 import 'dart:async';
-import 'package:flutter/material.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart';
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:dating_app/constants/colors.dart';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dating_app/models/user_model.dart';
 import 'package:dating_app/services/firestore_service.dart';
 import 'package:dating_app/services/location_service.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:dating_app/theme/app_colors.dart';
+import 'package:dating_app/theme/map_styles.dart';
+import 'package:dating_app/theme/theme_controller.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:google_fonts/google_fonts.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart';
 
 class MapPage extends StatefulWidget {
-  const MapPage({Key? key}) : super(key: key);
+  const MapPage({super.key});
 
   @override
   State<MapPage> createState() => _MapPageState();
@@ -22,635 +26,474 @@ class _MapPageState extends State<MapPage> {
   final FirestoreService _firestoreService = FirestoreService();
   final LocationService _locationService = LocationService();
 
-  Set<Marker> _markers = {};
-  LocationData? _currentLocation;
-  bool _isLoading = true;
+  UserModel? _me;
+  bool _loading = true;
   String? _errorMessage;
-  UserModel? _currentUser;
-  List<UserModel> _nearbyUsers = [];
 
-  static const String _mapStyle = '''
-  [
-    {
-      "elementType": "geometry",
-      "stylers": [{"color": "#212121"}]
-    },
-    {
-      "elementType": "labels.icon",
-      "stylers": [{"visibility": "off"}]
-    },
-    {
-      "elementType": "labels.text.fill",
-      "stylers": [{"color": "#757575"}]
-    },
-    {
-      "elementType": "labels.text.stroke",
-      "stylers": [{"color": "#212121"}]
-    },
-    {
-      "featureType": "administrative",
-      "elementType": "geometry",
-      "stylers": [{"color": "#757575"}]
-    },
-    {
-      "featureType": "poi",
-      "elementType": "labels.text.fill",
-      "stylers": [{"color": "#757575"}]
-    },
-    {
-      "featureType": "poi.park",
-      "elementType": "geometry",
-      "stylers": [{"color": "#181818"}]
-    },
-    {
-      "featureType": "poi.park",
-      "elementType": "labels.text.fill",
-      "stylers": [{"color": "#616161"}]
-    },
-    {
-      "featureType": "road",
-      "elementType": "geometry.fill",
-      "stylers": [{"color": "#2c2c2c"}]
-    },
-    {
-      "featureType": "road",
-      "elementType": "labels.text.fill",
-      "stylers": [{"color": "#8a8a8a"}]
-    },
-    {
-      "featureType": "water",
-      "elementType": "geometry",
-      "stylers": [{"color": "#000000"}]
-    },
-    {
-      "featureType": "water",
-      "elementType": "labels.text.fill",
-      "stylers": [{"color": "#3d3d3d"}]
-    }
-  ]
-  ''';
+  bool _agreedThisSession = false;
+
+  bool _showOnMap = false;
+
+  LatLng? _myLatLng;
+  StreamSubscription<Position>? _positionSub;
+
+  Set<Marker> _markers = {};
+  List<UserModel> _visibleUsers = [];
+
+  bool? _appliedDark;
 
   @override
   void initState() {
     super.initState();
-    _initializeMap();
+    _bootstrap();
+    themeController.addListener(_onThemeChanged);
   }
 
-  Future<void> _initializeMap() async {
-    setState(() => _isLoading = true);
+  @override
+  void dispose() {
+    themeController.removeListener(_onThemeChanged);
+    _positionSub?.cancel();
+    super.dispose();
+  }
 
+  void _onThemeChanged() {
+    _applyMapStyle();
+  }
+
+  Future<void> _applyMapStyle() async {
+    if (!_mapController.isCompleted) return;
+    final c = await _mapController.future;
+    final dark = themeController.isDark;
+    if (_appliedDark == dark) return;
+    _appliedDark = dark;
+    await c.setMapStyle(mapStyleFor(isDark: dark));
+  }
+
+  Future<void> _bootstrap() async {
     try {
-      final currentUserId = FirebaseAuth.instance.currentUser?.uid;
-      if (currentUserId == null) {
-        throw Exception('Пользователь не авторизован');
-      }
-
-      _currentUser = await _firestoreService.getUserProfile(currentUserId);
-
-      _currentLocation = await _locationService.getCurrentLocation();
-
-      if (_currentLocation == null) {
-        throw LocationException('Не удалось определить местоположение');
-      }
-
-      await _firestoreService.updateUserProfile(currentUserId, {
-        'location': GeoPoint(
-          _currentLocation!.latitude,
-          _currentLocation!.longitude,
-        ),
-        'city': _currentLocation!.city,
-      });
-
-      await _loadNearbyUsers();
-
-      setState(() {
-        _isLoading = false;
-      });
-
-      _centerMapOnCurrentLocation();
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (uid == null) throw Exception('Пользователь не авторизован');
+      _me = await _firestoreService.getUserProfile(uid);
+      final doc = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(uid)
+          .get();
+      _showOnMap = (doc.data()?['showOnMap'] as bool?) ?? false;
     } catch (e) {
-      setState(() {
-        _errorMessage = e.toString();
-        _isLoading = false;
-      });
+      _errorMessage = e.toString();
     }
+    if (mounted) setState(() => _loading = false);
   }
 
-  Future<void> _loadNearbyUsers() async {
-    try {
-      final currentUserId = FirebaseAuth.instance.currentUser?.uid;
-      if (currentUserId == null) return;
+  bool get _isVerified => _me?.hasVerificationBadge == true;
 
-      _nearbyUsers = await _firestoreService.getAllUsersWithLocation(currentUserId);
-
-      await _createMarkers();
-    } catch (e) {
-      print('Ошибка загрузки пользователей: $e');
-    }
-  }
-
-  Future<void> _createMarkers() async {
-    final markers = <Marker>{};
-
-    if (_currentLocation != null && _currentUser != null) {
-      final currentMarker = await _createCustomMarker(
-        id: 'current_user',
-        position: LatLng(_currentLocation!.latitude, _currentLocation!.longitude),
-        user: _currentUser!,
-        isCurrentUser: true,
-      );
-      markers.add(currentMarker);
-    }
-
-    for (var user in _nearbyUsers) {
-      if (user.location != null) {
-        final marker = await _createCustomMarker(
-          id: user.uid,
-          position: LatLng(user.location!.latitude, user.location!.longitude),
-          user: user,
-          isCurrentUser: false,
-        );
-        markers.add(marker);
-      }
-    }
-
-    setState(() {
-      _markers = markers;
-    });
-  }
-
-  Future<Marker> _createCustomMarker({
-    required String id,
-    required LatLng position,
-    required UserModel user,
-    required bool isCurrentUser,
-  }) async {
-    return Marker(
-      markerId: MarkerId(id),
-      position: position,
-      icon: BitmapDescriptor.defaultMarkerWithHue(
-        isCurrentUser ? BitmapDescriptor.hueRose : BitmapDescriptor.hueAzure,
-      ),
-      infoWindow: InfoWindow(
-        title: user.name ?? 'Без имени',
-        snippet: isCurrentUser ? 'Вы здесь' : user.city ?? '',
-        onTap: () => _showUserProfile(user, isCurrentUser),
-      ),
-    );
-  }
-
-  void _showUserProfile(UserModel user, bool isCurrentUser) {
-    showModalBottomSheet(
+  Future<void> _agreeAndEnable() async {
+    final ok = await showDialog<bool>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (context) => _buildUserProfileSheet(user, isCurrentUser),
-    );
-  }
-
-  Widget _buildUserProfileSheet(UserModel user, bool isCurrentUser) {
-    return DraggableScrollableSheet(
-      initialChildSize: 0.6,
-      minChildSize: 0.4,
-      maxChildSize: 0.9,
-      builder: (context, scrollController) {
-        return Container(
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(25)),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withOpacity(0.2),
-                blurRadius: 20,
-                offset: const Offset(0, -5),
-              ),
-            ],
-          ),
-          child: ListView(
-            controller: scrollController,
-            padding: const EdgeInsets.all(20),
-            children: [
-              Center(
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  margin: const EdgeInsets.only(bottom: 20),
-                  decoration: BoxDecoration(
-                    color: Colors.grey[300],
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-              ),
-
-              Center(
-                child: Stack(
-                  children: [
-                    Container(
-                      width: 120,
-                      height: 120,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: isCurrentUser
-                              ? hexToColor('#FF0D45')
-                              : Colors.blue,
-                          width: 3,
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: (isCurrentUser
-                                    ? hexToColor('#FF0D45')
-                                    : Colors.blue)
-                                .withOpacity(0.3),
-                            blurRadius: 20,
-                            spreadRadius: 2,
-                          ),
-                        ],
-                      ),
-                      child: ClipOval(
-                        child: user.mainPhoto != null
-                            ? Image.network(
-                                user.mainPhoto!,
-                                fit: BoxFit.cover,
-                                errorBuilder: (context, error, stackTrace) =>
-                                    _buildDefaultAvatar(),
-                              )
-                            : _buildDefaultAvatar(),
-                      ),
-                    ),
-                    if (isCurrentUser)
-                      Positioned(
-                        bottom: 0,
-                        right: 0,
-                        child: Container(
-                          padding: const EdgeInsets.all(8),
-                          decoration: BoxDecoration(
-                            color: hexToColor('#FF0D45'),
-                            shape: BoxShape.circle,
-                            border: Border.all(color: Colors.white, width: 2),
-                          ),
-                          child: const Icon(
-                            Icons.person,
-                            color: Colors.white,
-                            size: 20,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-
-              const SizedBox(height: 20),
-
-              Text(
-                user.nameAndAge,
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 28,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.black87,
-                ),
-              ),
-
-              const SizedBox(height: 8),
-
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.location_on, color: Colors.grey[600], size: 20),
-                  const SizedBox(width: 4),
-                  Text(
-                    user.city ?? 'Неизвестно',
-                    style: TextStyle(
-                      fontSize: 16,
-                      color: Colors.grey[600],
-                    ),
-                  ),
-                ],
-              ),
-
-              if (user.about != null) ...[
-                const SizedBox(height: 20),
-                const Divider(),
-                const SizedBox(height: 12),
-                Text(
-                  'О себе',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.grey[800],
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  user.about!,
-                  style: TextStyle(
-                    fontSize: 14,
-                    color: Colors.grey[700],
-                    height: 1.5,
-                  ),
-                ),
-              ],
-
-              if (!isCurrentUser) ...[
-                const SizedBox(height: 24),
-                Row(
-                  children: [
-                    Expanded(
-                      child: ElevatedButton.icon(
-                        onPressed: () {
-                          // Отправить сообщение
-                          Navigator.pop(context);
-                        },
-                        icon: const Icon(Icons.chat_bubble),
-                        label: const Text('Написать'),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.blue,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 16),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: ElevatedButton.icon(
-                        onPressed: () async {
-                          final currentUserId = FirebaseAuth.instance.currentUser?.uid;
-                          if (currentUserId != null) {
-                            await _firestoreService.sendLikeRequest(
-                              currentUserId,
-                              user.uid,
-                            );
-                            if (mounted) {
-                              Navigator.pop(context);
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text('Запрос отправлен!'),
-                                  backgroundColor: Colors.green,
-                                ),
-                              );
-                            }
-                          }
-                        },
-                        icon: const Icon(Icons.favorite),
-                        label: const Text('Лайк'),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: hexToColor('#FF0D45'),
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 16),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _buildDefaultAvatar() {
-    return Container(
-      color: Colors.grey[300],
-      child: Icon(
-        Icons.person,
-        size: 60,
-        color: Colors.grey[600],
-      ),
-    );
-  }
-
-  Future<void> _centerMapOnCurrentLocation() async {
-    if (_currentLocation == null) return;
-
-    final controller = await _mapController.future;
-    controller.animateCamera(
-      CameraUpdate.newCameraPosition(
-        CameraPosition(
-          target: LatLng(
-            _currentLocation!.latitude,
-            _currentLocation!.longitude,
-          ),
-          zoom: 12,
+      barrierDismissible: false,
+      builder: (_) => AlertDialog(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
         ),
+        title: Row(
+          children: [
+            const Icon(Icons.warning_amber_rounded,
+                color: Color(0xFFE0A800)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Внимание',
+                style: GoogleFonts.poppins(fontWeight: FontWeight.w600),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          'Карта покажет другим пользователям, где ты находишься. '
+          'Это может быть опасно — кто-то недобросовестный увидит '
+          'твой примерный город. Включай только если точно понимаешь, '
+          'что делаешь. Отключить можно в любой момент.',
+          style: GoogleFonts.poppins(fontSize: 13.5, height: 1.45),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Отмена'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.brand,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Понимаю, включить'),
+          ),
+        ],
       ),
     );
+    if (ok != true) return;
+    setState(() => _agreedThisSession = true);
+    await _startSharing();
+  }
+
+  Future<void> _startSharing() async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return;
+
+    try {
+      final loc = await _locationService.getCurrentLocation();
+      if (loc == null) throw Exception('Не удалось определить локацию');
+      _myLatLng = LatLng(loc.latitude, loc.longitude);
+      await FirebaseFirestore.instance.collection('users').doc(uid).set({
+        'showOnMap': true,
+        'location': GeoPoint(loc.latitude, loc.longitude),
+        'city': loc.city,
+      }, SetOptions(merge: true));
+      setState(() => _showOnMap = true);
+
+      _positionSub?.cancel();
+      _positionSub = Geolocator.getPositionStream(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.medium,
+          distanceFilter: 20,
+        ),
+      ).listen(_onPositionUpdate, onError: (_) {});
+
+      await _reloadVisibleUsers();
+      _recenterCamera();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Ошибка включения карты: $e')),
+      );
+    }
+  }
+
+  Future<void> _stopSharing() async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return;
+    _positionSub?.cancel();
+    _positionSub = null;
+    try {
+      await FirebaseFirestore.instance
+          .collection('users')
+          .doc(uid)
+          .set({'showOnMap': false}, SetOptions(merge: true));
+    } catch (_) {}
+    if (mounted) {
+      setState(() {
+        _showOnMap = false;
+        _markers = {};
+        _visibleUsers = [];
+      });
+    }
+  }
+
+  void _onPositionUpdate(Position p) {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return;
+    _myLatLng = LatLng(p.latitude, p.longitude);
+
+    FirebaseFirestore.instance.collection('users').doc(uid).set({
+      'location': GeoPoint(p.latitude, p.longitude),
+    }, SetOptions(merge: true)).catchError((_) {});
+
+    _recenterCamera();
+    _reloadVisibleUsers();
+  }
+
+  Future<void> _reloadVisibleUsers() async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return;
+    try {
+      final snap = await FirebaseFirestore.instance
+          .collection('users')
+          .where('showOnMap', isEqualTo: true)
+          .limit(50)
+          .get();
+      final users = snap.docs
+          .map(UserModel.fromFirestore)
+          .where((u) => u.uid != uid && u.location != null)
+          .toList();
+      final markers = <Marker>{};
+      for (final u in users) {
+        markers.add(Marker(
+          markerId: MarkerId(u.uid),
+          position: LatLng(u.location!.latitude, u.location!.longitude),
+          icon: BitmapDescriptor.defaultMarkerWithHue(
+            BitmapDescriptor.hueRose,
+          ),
+          infoWindow: InfoWindow(
+            title: u.name ?? 'Без имени',
+            snippet: u.city ?? '',
+          ),
+        ));
+      }
+      if (_myLatLng != null) {
+        markers.add(Marker(
+          markerId: const MarkerId('me'),
+          position: _myLatLng!,
+          icon: BitmapDescriptor.defaultMarkerWithHue(
+            BitmapDescriptor.hueAzure,
+          ),
+          infoWindow: const InfoWindow(title: 'Ты здесь'),
+        ));
+      }
+      if (!mounted) return;
+      setState(() {
+        _visibleUsers = users;
+        _markers = markers;
+      });
+    } catch (_) {
+    }
+  }
+
+  Future<void> _recenterCamera() async {
+    if (_myLatLng == null) return;
+    try {
+      final c = await _mapController.future;
+      c.animateCamera(
+        CameraUpdate.newCameraPosition(
+          CameraPosition(target: _myLatLng!, zoom: 13),
+        ),
+      );
+    } catch (_) {}
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_isLoading) {
-      return Scaffold(
-        body: Center(
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              CircularProgressIndicator(
-                color: hexToColor('#FF0D45'),
-              ),
-              const SizedBox(height: 20),
-              const Text(
-                'Загрузка карты...',
-                style: TextStyle(fontSize: 16),
-              ),
-            ],
-          ),
-        ),
+    if (_loading) {
+      return const Scaffold(
+        body: Center(child: CircularProgressIndicator()),
       );
     }
-
     if (_errorMessage != null) {
-      return Scaffold(
-        body: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(32),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  Icons.error_outline,
-                  size: 64,
-                  color: Colors.red[300],
-                ),
-                const SizedBox(height: 20),
-                Text(
-                  'Ошибка загрузки карты',
-                  style: TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.grey[800],
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  _errorMessage!,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 14,
-                    color: Colors.grey[600],
-                  ),
-                ),
-                const SizedBox(height: 24),
-                ElevatedButton.icon(
-                  onPressed: _initializeMap,
-                  icon: const Icon(Icons.refresh),
-                  label: const Text('Попробовать снова'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: hexToColor('#FF0D45'),
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 24,
-                      vertical: 12,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
+      return Scaffold(body: _buildError());
     }
+    if (!_isVerified) {
+      return Scaffold(body: _buildVerificationGate());
+    }
+    if (!_showOnMap && !_agreedThisSession) {
+      return Scaffold(body: _buildOptInGate());
+    }
+    return Scaffold(body: _buildMap());
+  }
 
-    return Scaffold(
-      body: Stack(
+  Widget _buildError() {
+    return Padding(
+      padding: const EdgeInsets.all(32),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          // Карта
-          GoogleMap(
-            onMapCreated: (controller) {
-              _mapController.complete(controller);
-              controller.setMapStyle(_mapStyle);
+          const Icon(Icons.error_outline, size: 56, color: Colors.redAccent),
+          const SizedBox(height: 16),
+          Text(
+            _errorMessage ?? 'Что-то пошло не так',
+            textAlign: TextAlign.center,
+            style: GoogleFonts.poppins(),
+          ),
+          const SizedBox(height: 20),
+          ElevatedButton(
+            onPressed: () {
+              setState(() {
+                _loading = true;
+                _errorMessage = null;
+              });
+              _bootstrap();
             },
-            initialCameraPosition: CameraPosition(
-              target: _currentLocation != null
-                  ? LatLng(_currentLocation!.latitude, _currentLocation!.longitude)
-                  : const LatLng(51.1694, 71.4491), // Астана по умолчанию
-              zoom: 12,
-            ),
-            markers: _markers,
-            myLocationEnabled: false,
-            myLocationButtonEnabled: false,
-            zoomControlsEnabled: false,
-            mapToolbarEnabled: false,
-          ),
-
-          // Верхняя панель
-          SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  _buildTopButton(
-                    icon: Icons.arrow_back,
-                    onTap: () => Navigator.pop(context),
-                  ),
-                  _buildTopButton(
-                    icon: Icons.my_location,
-                    onTap: _centerMapOnCurrentLocation,
-                  ),
-                ],
-              ),
-            ),
-          ),
-
-          // Информационная карточка внизу
-          Positioned(
-            bottom: 20,
-            left: 20,
-            right: 20,
-            child: Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(20),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(0.1),
-                    blurRadius: 20,
-                    offset: const Offset(0, 5),
-                  ),
-                ],
-              ),
-              child: Row(
-                children: [
-                  Container(
-                    width: 50,
-                    height: 50,
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        colors: [
-                          hexToColor('#FF0D45'),
-                          hexToColor('#99082A'),
-                        ],
-                      ),
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(
-                      Icons.people,
-                      color: Colors.white,
-                      size: 28,
-                    ),
-                  ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Пользователей рядом',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Colors.grey[600],
-                          ),
-                        ),
-                        Text(
-                          '${_nearbyUsers.length}',
-                          style: const TextStyle(
-                            fontSize: 24,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.black87,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: _loadNearbyUsers,
-                    icon: const Icon(Icons.refresh),
-                    color: hexToColor('#FF0D45'),
-                  ),
-                ],
-              ),
-            ),
+            child: const Text('Повторить'),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildTopButton({required IconData icon, required VoidCallback onTap}) {
-    return Material(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(12),
-      elevation: 4,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
-        child: Container(
-          width: 48,
-          height: 48,
-          alignment: Alignment.center,
-          child: Icon(icon, color: Colors.black87),
+  Widget _buildVerificationGate() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 72,
+              height: 72,
+              decoration: const BoxDecoration(
+                color: AppColors.brandSoft,
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(Icons.verified_user_rounded,
+                  size: 36, color: AppColors.brand),
+            ),
+            const SizedBox(height: 18),
+            Text(
+              'Карта — только для подтверждённых',
+              textAlign: TextAlign.center,
+              style: GoogleFonts.poppins(
+                fontSize: 17,
+                fontWeight: FontWeight.w600,
+                color: Theme.of(context).colorScheme.onSurface,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'Чтобы видеть людей рядом и быть видимым на карте, '
+              'нужно пройти верификацию в профиле. Это займёт пару минут '
+              'и уберёт ботов.',
+              textAlign: TextAlign.center,
+              style: GoogleFonts.poppins(
+                fontSize: 13.5,
+                color: Theme.of(context).colorScheme.onSurface.withOpacity(0.65),
+                height: 1.45,
+              ),
+            ),
+          ],
         ),
       ),
+    );
+  }
+
+  Widget _buildOptInGate() {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 72,
+              height: 72,
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFF4E0),
+                shape: BoxShape.circle,
+                border: Border.all(color: const Color(0xFFFFD68A)),
+              ),
+              child: const Icon(Icons.place_outlined,
+                  size: 36, color: Color(0xFFE0A800)),
+            ),
+            const SizedBox(height: 18),
+            Text(
+              'Показать себя на карте?',
+              textAlign: TextAlign.center,
+              style: GoogleFonts.poppins(
+                fontSize: 17,
+                fontWeight: FontWeight.w600,
+                color: Theme.of(context).colorScheme.onSurface,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'Ты увидишь только тех, кто тоже решил быть видимым. '
+              'По умолчанию карта пустая — это нормально. Показать свою '
+              'локацию может быть рискованно, поэтому мы просим явное '
+              'согласие.',
+              textAlign: TextAlign.center,
+              style: GoogleFonts.poppins(
+                fontSize: 13.5,
+                color: Theme.of(context).colorScheme.onSurface.withOpacity(0.65),
+                height: 1.45,
+              ),
+            ),
+            const SizedBox(height: 20),
+            ElevatedButton.icon(
+              onPressed: _agreeAndEnable,
+              icon: const Icon(Icons.check_rounded),
+              label: const Text('Включить карту'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.brand,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 22, vertical: 14),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMap() {
+    final center = _myLatLng ?? const LatLng(51.1694, 71.4491);
+    return Stack(
+      children: [
+        GoogleMap(
+          onMapCreated: (c) {
+            if (!_mapController.isCompleted) _mapController.complete(c);
+            _applyMapStyle();
+            _recenterCamera();
+          },
+          initialCameraPosition: CameraPosition(target: center, zoom: 13),
+          markers: _markers,
+          scrollGesturesEnabled: false,
+          zoomGesturesEnabled: false,
+          rotateGesturesEnabled: false,
+          tiltGesturesEnabled: false,
+          myLocationEnabled: false,
+          myLocationButtonEnabled: false,
+          zoomControlsEnabled: false,
+          mapToolbarEnabled: false,
+          liteModeEnabled: false,
+        ),
+        Positioned(
+          top: 0,
+          left: 0,
+          right: 0,
+          child: SafeArea(
+            bottom: false,
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(14),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withOpacity(0.08),
+                      blurRadius: 16,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.people_alt_outlined,
+                        color: AppColors.brand),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        _visibleUsers.isEmpty
+                            ? 'Пока никого рядом'
+                            : 'Рядом: ${_visibleUsers.length}',
+                        style: GoogleFonts.poppins(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w500,
+                          color: AppColors.textPrimary,
+                        ),
+                      ),
+                    ),
+                    Switch.adaptive(
+                      value: _showOnMap,
+                      activeColor: AppColors.brand,
+                      onChanged: (v) async {
+                        if (v) {
+                          await _agreeAndEnable();
+                        } else {
+                          await _stopSharing();
+                        }
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

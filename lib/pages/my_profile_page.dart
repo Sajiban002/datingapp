@@ -1,14 +1,18 @@
-import 'package:dating_app/constants/colors.dart';
+
 import 'package:dating_app/models/user_model.dart';
+import 'package:dating_app/pages/music/album_picker_page.dart';
+import 'package:dating_app/pages/blocked_users_page.dart';
+import 'package:dating_app/pages/verification_page.dart';
 import 'package:dating_app/services/auth_service.dart';
 import 'package:dating_app/services/firestore_service.dart';
 import 'package:dating_app/services/image_picker_service.dart';
 import 'package:dating_app/services/storage_service.dart';
-import 'package:dating_app/pages/welcome_page.dart';
+import 'package:dating_app/services/username_service.dart';
+import 'package:dating_app/theme/app_colors.dart';
+import 'package:dating_app/theme/theme_controller.dart';
+import 'package:dating_app/widgets/sun_moon_toggle.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
 
 class MyProfilePage extends StatefulWidget {
@@ -26,7 +30,6 @@ class _MyProfilePageState extends State<MyProfilePage> {
   final User? currentUser = FirebaseAuth.instance.currentUser;
 
   bool _isUpdatingAvatar = false;
-  bool _isUpdatingCover = false;
   bool _isAddingPhoto = false;
 
   void _showImageSourceDialog(Function(ImageSource) onSourceSelected) {
@@ -34,35 +37,38 @@ class _MyProfilePageState extends State<MyProfilePage> {
       context: context,
       backgroundColor: Colors.transparent,
       builder: (context) {
+        final scheme = Theme.of(context).colorScheme;
         return Container(
-          decoration: const BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+          decoration: BoxDecoration(
+            color: scheme.surface,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
           ),
           child: SafeArea(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const SizedBox(height: 12),
+                const SizedBox(height: 10),
                 Container(
                   width: 40,
                   height: 4,
                   decoration: BoxDecoration(
-                    color: Colors.grey[300],
+                    color: Theme.of(context).dividerColor,
                     borderRadius: BorderRadius.circular(2),
                   ),
                 ),
-                const SizedBox(height: 20),
+                const SizedBox(height: 16),
                 Text(
                   'Выберите источник',
-                  style: GoogleFonts.poppins(
-                    fontSize: 18,
+                  style: TextStyle(
+                    fontSize: 17,
                     fontWeight: FontWeight.w600,
+                    color: scheme.onSurface,
                   ),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 8),
                 ListTile(
-                  leading: Icon(Icons.photo_library, color: ColorConstants.favorite),
+                  leading: Icon(Icons.photo_library_rounded,
+                      color: scheme.primary),
                   title: const Text('Галерея'),
                   onTap: () {
                     Navigator.pop(context);
@@ -70,14 +76,15 @@ class _MyProfilePageState extends State<MyProfilePage> {
                   },
                 ),
                 ListTile(
-                  leading: Icon(Icons.camera_alt, color: ColorConstants.star),
+                  leading: Icon(Icons.camera_alt_rounded,
+                      color: scheme.primary),
                   title: const Text('Камера'),
                   onTap: () {
                     Navigator.pop(context);
                     onSourceSelected(ImageSource.camera);
                   },
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 8),
               ],
             ),
           ),
@@ -88,100 +95,46 @@ class _MyProfilePageState extends State<MyProfilePage> {
 
   Future<void> _updateAvatar() async {
     if (currentUser == null) return;
-
     _showImageSourceDialog((source) async {
       setState(() => _isUpdatingAvatar = true);
-
       try {
         final image = source == ImageSource.gallery
             ? await _imagePickerService.pickImageFromGallery()
             : await _imagePickerService.pickImageFromCamera();
-
         if (image != null) {
-          final url = await _storageService.uploadUserPhoto(currentUser!.uid, image);
+          final url =
+              await _storageService.uploadUserPhoto(currentUser!.uid, image);
           if (url != null) {
             await _firestoreService.updateUserAvatar(currentUser!.uid, url);
-            if (mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Аватар обновлён!'), backgroundColor: Colors.green),
-              );
-            }
+            _toast('Фото профиля обновлено');
           }
         }
       } catch (e) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Ошибка: $e'), backgroundColor: Colors.red),
-          );
-        }
+        _toast('Ошибка: $e', isError: true);
       } finally {
         if (mounted) setState(() => _isUpdatingAvatar = false);
       }
     });
   }
 
-  Future<void> _updateCoverImage() async {
-    if (currentUser == null) return;
-
-    _showImageSourceDialog((source) async {
-      setState(() => _isUpdatingCover = true);
-
-      try {
-        final image = source == ImageSource.gallery
-            ? await _imagePickerService.pickImageFromGallery()
-            : await _imagePickerService.pickImageFromCamera();
-
-        if (image != null) {
-          final url = await _storageService.uploadCoverImage(currentUser!.uid, image);
-          if (url != null) {
-            await _firestoreService.updateUserCoverImage(currentUser!.uid, url);
-            if (mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Обложка обновлена!'), backgroundColor: Colors.green),
-              );
-            }
-          }
-        }
-      } catch (e) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Ошибка: $e'), backgroundColor: Colors.red),
-          );
-        }
-      } finally {
-        if (mounted) setState(() => _isUpdatingCover = false);
-      }
-    });
-  }
-
   Future<void> _addPhotoToAlbum() async {
     if (currentUser == null) return;
-
     _showImageSourceDialog((source) async {
       setState(() => _isAddingPhoto = true);
-
       try {
         final image = source == ImageSource.gallery
             ? await _imagePickerService.pickImageFromGallery()
             : await _imagePickerService.pickImageFromCamera();
-
         if (image != null) {
-          final url = await _storageService.uploadUserPhoto(currentUser!.uid, image);
+          final url =
+              await _storageService.uploadUserPhoto(currentUser!.uid, image);
           if (url != null) {
             await _firestoreService.addPhotoToAlbum(currentUser!.uid, url);
-            if (mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Фото добавлено!'), backgroundColor: Colors.green),
-              );
-            }
+            _toast('Фото добавлено в альбом');
           }
         }
       } catch (e) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Ошибка: $e'), backgroundColor: Colors.red),
-          );
-        }
+        _toast('Ошибка: $e', isError: true);
       } finally {
         if (mounted) setState(() => _isAddingPhoto = false);
       }
@@ -190,12 +143,11 @@ class _MyProfilePageState extends State<MyProfilePage> {
 
   Future<void> _deletePhoto(String photoUrl) async {
     if (currentUser == null) return;
-
     final confirm = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Удалить фото?'),
-        content: const Text('Это действие нельзя отменить'),
+        content: const Text('Это действие нельзя отменить.'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -203,7 +155,8 @@ class _MyProfilePageState extends State<MyProfilePage> {
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Удалить', style: TextStyle(color: Colors.red)),
+            style: TextButton.styleFrom(foregroundColor: AppColors.error),
+            child: const Text('Удалить'),
           ),
         ],
       ),
@@ -212,79 +165,13 @@ class _MyProfilePageState extends State<MyProfilePage> {
     if (confirm == true) {
       try {
         await _storageService.deleteUserPhoto(photoUrl);
-        await _firestoreService.removePhotoFromAlbum(currentUser!.uid, photoUrl);
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Фото удалено!'), backgroundColor: Colors.green),
-          );
-        }
+        await _firestoreService.removePhotoFromAlbum(
+            currentUser!.uid, photoUrl);
+        _toast('Фото удалено');
       } catch (e) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Ошибка: $e'), backgroundColor: Colors.red),
-          );
-        }
+        _toast('Ошибка: $e', isError: true);
       }
     }
-  }
-
-  void _showMoodSelectionDialog() {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (context) {
-        return Container(
-          decoration: const BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-          ),
-          child: SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.all(16.0),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const SizedBox(height: 12),
-                  Center(
-                    child: Container(
-                      width: 40,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: Colors.grey[300],
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  Text(
-                    'Как вы себя чувствуете?',
-                    style: GoogleFonts.poppins(
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  ...MoodStatus.values.map((mood) {
-                    return ListTile(
-                      leading: Text(mood.emoji, style: const TextStyle(fontSize: 28)),
-                      title: Text(mood.name, style: GoogleFonts.poppins(fontSize: 16)),
-                      onTap: () {
-                        if (currentUser != null) {
-                          _firestoreService.updateUserMood(currentUser!.uid, mood);
-                        }
-                        Navigator.pop(context);
-                      },
-                    );
-                  }).toList(),
-                  const SizedBox(height: 16),
-                ],
-              ),
-            ),
-          ),
-        );
-      },
-    );
   }
 
   void _showEditAboutDialog(String currentAbout) {
@@ -293,14 +180,13 @@ class _MyProfilePageState extends State<MyProfilePage> {
       context: context,
       builder: (context) {
         return AlertDialog(
-          title: Text('Редактировать описание', style: GoogleFonts.poppins(fontWeight: FontWeight.w600)),
+          title: const Text('Описание'),
           content: TextField(
             controller: controller,
             maxLines: 5,
             maxLength: 500,
             decoration: const InputDecoration(
-              hintText: 'Расскажите о себе...',
-              border: OutlineInputBorder(),
+              hintText: 'Расскажите о себе…',
             ),
           ),
           actions: [
@@ -311,16 +197,12 @@ class _MyProfilePageState extends State<MyProfilePage> {
             ElevatedButton(
               onPressed: () async {
                 if (currentUser != null) {
-                  await _firestoreService.updateUserAbout(currentUser!.uid, controller.text.trim());
-                  if (mounted) {
-                    Navigator.pop(context);
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Описание обновлено!'), backgroundColor: Colors.green),
-                    );
-                  }
+                  await _firestoreService.updateUserAbout(
+                      currentUser!.uid, controller.text.trim());
+                  if (mounted) Navigator.pop(context);
+                  _toast('Описание обновлено');
                 }
               },
-              style: ElevatedButton.styleFrom(backgroundColor: ColorConstants.favorite),
               child: const Text('Сохранить'),
             ),
           ],
@@ -342,21 +224,29 @@ class _MyProfilePageState extends State<MyProfilePage> {
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Выйти', style: TextStyle(color: Colors.red)),
+            style: TextButton.styleFrom(foregroundColor: AppColors.error),
+            child: const Text('Выйти'),
           ),
         ],
       ),
     );
 
-    if (confirm == true) {
-      await _authService.signOut();
-      if (mounted) {
-        Navigator.of(context).pushAndRemoveUntil(
-          MaterialPageRoute(builder: (context) => const WelcomePage()),
-          (route) => false,
-        );
-      }
-    }
+    if (confirm != true) return;
+
+    Navigator.of(context).popUntil((route) => route.isFirst);
+    await _authService.signOut();
+  }
+
+  void _toast(String msg, {bool isError = false}) {
+    if (!mounted) return;
+    final scheme = Theme.of(context).colorScheme;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(msg),
+        backgroundColor:
+            isError ? AppColors.error : scheme.inverseSurface,
+      ),
+    );
   }
 
   @override
@@ -367,13 +257,15 @@ class _MyProfilePageState extends State<MyProfilePage> {
       );
     }
 
+    final scheme = Theme.of(context).colorScheme;
     return Scaffold(
-      backgroundColor: ColorConstants.lightGrey,
+      backgroundColor: scheme.surface,
       body: StreamBuilder<UserModel>(
         stream: _firestoreService.getUserProfileStream(currentUser!.uid),
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator());
+            return Center(
+                child: CircularProgressIndicator(color: scheme.primary));
           }
           if (snapshot.hasError) {
             return Center(child: Text('Ошибка: ${snapshot.error}'));
@@ -381,113 +273,337 @@ class _MyProfilePageState extends State<MyProfilePage> {
           if (!snapshot.hasData) {
             return const Center(child: Text('Профиль не найден'));
           }
-
-          final user = snapshot.data!;
-          return _buildProfileView(user);
+          return _buildProfileView(snapshot.data!);
         },
       ),
     );
   }
 
   Widget _buildProfileView(UserModel user) {
-    final photoAlbum = user.photoAlbum ?? [];
-    final canAddMorePhotos = photoAlbum.length < 6;
-
-    return CustomScrollView(
-      slivers: [
-        SliverAppBar(
-          expandedHeight: 280,
-          pinned: true,
-          elevation: 0,
-          backgroundColor: Colors.white,
-          automaticallyImplyLeading: false,
+    final scheme = Theme.of(context).colorScheme;
+    return DefaultTabController(
+      length: 3,
+      child: Scaffold(
+        backgroundColor: scheme.surface,
+        appBar: AppBar(
+          title: Text(
+            user.name ?? 'Профиль',
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+          centerTitle: true,
           actions: [
             IconButton(
-              icon: const Icon(Icons.logout, color: Colors.white),
+              tooltip: 'Выйти',
+              icon: const Icon(Icons.logout_rounded),
               onPressed: _handleLogout,
             ),
           ],
-          flexibleSpace: FlexibleSpaceBar(
-            background: Stack(
-              fit: StackFit.expand,
-              children: [
-                _buildCoverImage(user.coverImageUrl),
-                Container(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        Colors.transparent,
-                        Colors.black.withOpacity(0.7),
-                      ],
-                    ),
-                  ),
-                ),
-                Positioned(
-                  bottom: 20,
-                  left: 0,
-                  right: 0,
-                  child: _buildAvatarSection(user),
-                ),
-              ],
-            ),
-          ),
         ),
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.all(16.0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _buildMoodCard(user),
-                const SizedBox(height: 16),
-                _buildPhotoGallerySection(photoAlbum, canAddMorePhotos),
-                const SizedBox(height: 16),
-                _buildAboutSection(user.about ?? ''),
-                const SizedBox(height: 80),
-              ],
+        body: Column(
+          children: [
+            _buildHeaderCard(user),
+            const _ProfileTabBar(),
+            Expanded(
+              child: TabBarView(
+                children: [
+                  _buildAboutTab(user),
+                  _buildPhotosTab(user),
+                  _buildMusicTab(user),
+                ],
+              ),
             ),
-          ),
+          ],
         ),
-      ],
+      ),
     );
   }
 
-  Widget _buildCoverImage(String? coverUrl) {
-    return GestureDetector(
-      onTap: _isUpdatingCover ? null : _updateCoverImage,
-      child: Stack(
-        fit: StackFit.expand,
+  Widget _buildHeaderCard(UserModel user) {
+    final scheme = Theme.of(context).colorScheme;
+    const double avatarBoxSize = 108;
+    const double bannerVerticalPadding = 28;
+    const double bannerHeight =
+        avatarBoxSize + 2 * bannerVerticalPadding;
+    const double gapBelowBanner = 14;
+
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: scheme.surface,
+        border: Border(
+          bottom: BorderSide(color: Theme.of(context).dividerColor),
+        ),
+      ),
+      child: Column(
         children: [
-          if (coverUrl != null && coverUrl.isNotEmpty)
-            Image.network(coverUrl, fit: BoxFit.cover)
-          else
-            Container(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [ColorConstants.favorite, ColorConstants.star],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
+          Container(
+            height: bannerHeight,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [
+                  scheme.primary,
+                  scheme.primary.withOpacity(0.78),
+                ],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
               ),
             ),
-          if (_isUpdatingCover)
+            alignment: Alignment.center,
+            child: _buildCenterAvatar(user),
+          ),
+
+          const SizedBox(height: gapBelowBanner),
+
+          Text(
+            user.nameAndAge,
+            style: TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.w700,
+              color: scheme.onSurface,
+            ),
+          ),
+          const SizedBox(height: 4),
+          _buildUsernameChip(user),
+          if (user.city?.isNotEmpty == true) ...[
+            const SizedBox(height: 4),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.location_on_rounded,
+                    color: scheme.onSurface.withOpacity(0.5), size: 15),
+                const SizedBox(width: 3),
+                Flexible(
+                  child: Text(
+                    user.city!,
+                    style: TextStyle(
+                      color: scheme.onSurface.withOpacity(0.7),
+                      fontSize: 13.5,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 16),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildUsernameChip(UserModel user) {
+    final scheme = Theme.of(context).colorScheme;
+    final username = user.username;
+    final hasName = username != null && username.isNotEmpty;
+    return InkWell(
+      onTap: () => _showEditUsernameDialog(username),
+      borderRadius: BorderRadius.circular(20),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(
+          color: hasName
+              ? scheme.primary.withOpacity(0.10)
+              : scheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              Icons.alternate_email_rounded,
+              size: 13,
+              color: hasName ? scheme.primary : scheme.onSurface.withOpacity(0.6),
+            ),
+            const SizedBox(width: 4),
+            Text(
+              hasName ? username : 'Выберите ник',
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: hasName ? FontWeight.w600 : FontWeight.w500,
+                color:
+                    hasName ? scheme.primary : scheme.onSurface.withOpacity(0.7),
+              ),
+            ),
+            const SizedBox(width: 4),
+            Icon(
+              Icons.edit_rounded,
+              size: 11,
+              color: scheme.onSurface.withOpacity(0.4),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showEditUsernameDialog(String? current) async {
+    final scheme = Theme.of(context).colorScheme;
+    final ctrl = TextEditingController(text: current ?? '');
+    String? error;
+    bool saving = false;
+    final svc = UsernameService();
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: !saving,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setS) {
+        return AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+          ),
+          title: const Text('Выберите ник'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: ctrl,
+                autofocus: true,
+                enabled: !saving,
+                inputFormatters: const [],
+                decoration: InputDecoration(
+                  hintText: 'abc123_',
+                  prefixText: '@',
+                  errorText: error,
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Ник уникальный. Латиница, цифры, точка, подчёркивание. От 3 до 20 символов.',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: scheme.onSurface.withOpacity(0.6),
+                  height: 1.35,
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: saving ? null : () => Navigator.pop(ctx),
+              child: const Text('Отмена'),
+            ),
+            ElevatedButton(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      setS(() {
+                        error = null;
+                        saving = true;
+                      });
+                      try {
+                        UsernameService.validateFormat(ctrl.text);
+                        final uid = currentUser?.uid;
+                        if (uid == null) {
+                          throw StateError('Нет uid');
+                        }
+                        await svc.claim(uid: uid, username: ctrl.text);
+                        if (mounted) Navigator.pop(ctx);
+                      } catch (e) {
+                        setS(() {
+                          error = e.toString().replaceFirst('Exception: ', '');
+                          saving = false;
+                        });
+                      }
+                    },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: scheme.primary,
+                foregroundColor: scheme.onPrimary,
+              ),
+              child: saving
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: Colors.white),
+                    )
+                  : const Text('Сохранить'),
+            ),
+          ],
+        );
+      }),
+    );
+  }
+
+  Widget _buildCenterAvatar(UserModel user) {
+    final scheme = Theme.of(context).colorScheme;
+    final hasAvatar =
+        user.avatarUrl != null && user.avatarUrl!.isNotEmpty;
+    const double avatarSize = 96;
+
+    return SizedBox(
+      width: avatarSize + 12,
+      height: avatarSize + 12,
+      child: Stack(
+        clipBehavior: Clip.none,
+        alignment: Alignment.center,
+        children: [
+          GestureDetector(
+            onTap: _updateAvatar,
+            child: Container(
+              width: avatarSize,
+              height: avatarSize,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: scheme.surfaceContainerHighest,
+                border: Border.all(
+                  color: scheme.surface,
+                  width: 4,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withOpacity(0.08),
+                    blurRadius: 10,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
+                image: hasAvatar
+                    ? DecorationImage(
+                        image: NetworkImage(user.avatarUrl!),
+                        fit: BoxFit.cover,
+                      )
+                    : null,
+              ),
+              child: hasAvatar
+                  ? null
+                  : Icon(
+                      Icons.person_rounded,
+                      color: scheme.onSurface.withOpacity(0.4),
+                      size: 44,
+                    ),
+            ),
+          ),
+          if (_isUpdatingAvatar)
             Container(
-              color: Colors.black54,
-              child: const Center(child: CircularProgressIndicator(color: Colors.white)),
+              width: avatarSize,
+              height: avatarSize,
+              decoration: const BoxDecoration(
+                color: Colors.black54,
+                shape: BoxShape.circle,
+              ),
+              child: const Center(
+                child: CircularProgressIndicator(color: Colors.white),
+              ),
             )
           else
             Positioned(
-              top: 60,
-              right: 16,
-              child: Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: Colors.black.withOpacity(0.5),
-                  shape: BoxShape.circle,
+              right: 4,
+              bottom: 4,
+              child: GestureDetector(
+                onTap: _updateAvatar,
+                child: Container(
+                  padding: const EdgeInsets.all(6),
+                  decoration: BoxDecoration(
+                    color: scheme.primary,
+                    shape: BoxShape.circle,
+                    border:
+                        Border.all(color: scheme.surface, width: 2),
+                  ),
+                  child: const Icon(Icons.camera_alt_rounded,
+                      color: Colors.white, size: 14),
                 ),
-                child: const Icon(Icons.camera_alt, color: Colors.white, size: 20),
               ),
             ),
         ],
@@ -495,194 +611,247 @@ class _MyProfilePageState extends State<MyProfilePage> {
     );
   }
 
-  Widget _buildAvatarSection(UserModel user) {
-    return Column(
+  Widget _buildAboutTab(UserModel user) {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 80),
       children: [
-        GestureDetector(
-          onTap: _updateAvatar,
-          child: Stack(
-            children: [
-              Container(
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(color: Colors.white, width: 4),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withOpacity(0.3),
-                      blurRadius: 20,
-                      offset: const Offset(0, 10),
-                    ),
-                  ],
-                ),
-                child: CircleAvatar(
-                  radius: 60,
-                  backgroundColor: Colors.grey[300],
-                  backgroundImage: user.avatarUrl != null && user.avatarUrl!.isNotEmpty
-                      ? NetworkImage(user.avatarUrl!)
-                      : null,
-                  child: user.avatarUrl == null || user.avatarUrl!.isEmpty
-                      ? Icon(Icons.person, size: 60, color: Colors.grey[600])
-                      : null,
-                ),
-              ),
-              if (_isUpdatingAvatar)
-                Positioned.fill(
-                  child: Container(
-                    decoration: const BoxDecoration(
-                      color: Colors.black54,
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Center(
-                      child: CircularProgressIndicator(color: Colors.white),
-                    ),
-                  ),
-                )
-              else
-                Positioned(
-                  bottom: 0,
-                  right: 0,
-                  child: Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: ColorConstants.favorite,
-                      shape: BoxShape.circle,
-                      border: Border.all(color: Colors.white, width: 2),
-                    ),
-                    child: const Icon(Icons.camera_alt, color: Colors.white, size: 18),
-                  ),
-                ),
-            ],
-          ),
-        ),
+        _buildAboutSection(user.about ?? ''),
         const SizedBox(height: 12),
-        Text(
-          user.nameAndAge,
-          style: GoogleFonts.poppins(
-            fontSize: 26,
-            fontWeight: FontWeight.bold,
-            color: Colors.white,
-            shadows: [
-              Shadow(color: Colors.black.withOpacity(0.5), blurRadius: 10),
-            ],
-          ),
-        ),
-        if (user.city != null && user.city!.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                const Icon(Icons.location_on, color: Colors.white70, size: 16),
-                const SizedBox(width: 4),
-                Text(
-                  user.city!,
-                  style: GoogleFonts.poppins(
-                    fontSize: 14,
-                    color: Colors.white70,
-                    shadows: [
-                      Shadow(color: Colors.black.withOpacity(0.5), blurRadius: 8),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
+        _buildVerificationCard(user),
+        const SizedBox(height: 12),
+        _buildBlockedCard(),
+        const SizedBox(height: 12),
+        _buildThemeToggleCard(),
       ],
     );
   }
 
-  Widget _buildMoodCard(UserModel user) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: _showMoodSelectionDialog,
-          borderRadius: BorderRadius.circular(16),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: [
-                        ColorConstants.favorite.withOpacity(0.1),
-                        ColorConstants.star.withOpacity(0.1),
-                      ],
+  Widget _buildThemeToggleCard() {
+    return ListenableBuilder(
+      listenable: themeController,
+      builder: (context, _) {
+        final isDark = themeController.isDark;
+        return _CardContainer(
+          onTap: () => themeController.toggle(),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Тёмная тема',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: Theme.of(context).colorScheme.onSurface,
+                      ),
                     ),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text(
-                    user.moodEmoji,
-                    style: const TextStyle(fontSize: 32),
-                  ),
-                ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Моё настроение',
-                        style: GoogleFonts.poppins(
-                          fontSize: 12,
-                          color: Colors.grey[600],
-                          fontWeight: FontWeight.w500,
-                        ),
+                    const SizedBox(height: 2),
+                    Text(
+                      isDark ? 'Включена' : 'Выключена',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: Theme.of(context)
+                            .colorScheme
+                            .onSurface
+                            .withOpacity(0.6),
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        user.currentMood != null ? user.moodName : 'Не установлено',
-                        style: GoogleFonts.poppins(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.black87,
-                        ),
-                      ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-                Icon(Icons.arrow_forward_ios, size: 16, color: Colors.grey[400]),
-              ],
+              ),
+              const SizedBox(width: 12),
+              SunMoonToggle(
+                isDark: isDark,
+                onChanged: (_) => themeController.toggle(),
+                size: SunMoonToggleSize.large,
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildAboutSection(String about) {
+    final scheme = Theme.of(context).colorScheme;
+    final muted = scheme.onSurface.withOpacity(0.5);
+    return _CardContainer(
+      onTap: () => _showEditAboutDialog(about),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'О себе',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: scheme.onSurface,
+                ),
+              ),
+              Icon(Icons.edit_outlined, size: 18, color: muted),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            about.isEmpty ? 'Расскажите о себе…' : about,
+            style: TextStyle(
+              fontSize: 15,
+              height: 1.5,
+              color: about.isEmpty ? muted : scheme.onSurface,
             ),
           ),
-        ),
+        ],
       ),
     );
   }
 
-  Widget _buildPhotoGallerySection(List<String> photos, bool canAdd) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _buildBlockedCard() {
+    final scheme = Theme.of(context).colorScheme;
+    return _CardContainer(
+      onTap: () {
+        Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const BlockedUsersPage()),
+        );
+      },
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: AppColors.error.withOpacity(0.12),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(Icons.block_rounded, color: AppColors.error),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Заблокированные',
+                    style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: scheme.onSurface)),
+                const SizedBox(height: 2),
+                Text('Список тех, кого вы заблокировали',
+                    style: TextStyle(
+                        fontSize: 13,
+                        color: scheme.onSurface.withOpacity(0.65))),
+              ],
+            ),
+          ),
+          Icon(Icons.arrow_forward_ios_rounded,
+              size: 14, color: scheme.onSurface.withOpacity(0.5)),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildVerificationCard(UserModel user) {
+    final status = user.verificationStatus;
+    String title;
+    String subtitle;
+    Color color;
+    IconData icon;
+    switch (status) {
+      case VerificationStatus.approved:
+        title = 'Профиль подтверждён';
+        subtitle = 'Синяя галочка активна';
+        color = AppColors.success;
+        icon = Icons.verified_rounded;
+        break;
+      case VerificationStatus.pending:
+        title = 'Верификация на рассмотрении';
+        subtitle = 'Обычно это занимает до 24 часов';
+        color = AppColors.warning;
+        icon = Icons.hourglass_bottom_rounded;
+        break;
+      case VerificationStatus.rejected:
+        title = 'Верификация отклонена';
+        subtitle = 'Отправьте фото повторно';
+        color = AppColors.error;
+        icon = Icons.error_outline_rounded;
+        break;
+      case VerificationStatus.notSubmitted:
+        title = 'Пройти верификацию';
+        subtitle = 'Получите синюю галочку';
+        color = AppColors.info;
+        icon = Icons.shield_outlined;
+    }
+
+    final scheme = Theme.of(context).colorScheme;
+    return _CardContainer(
+      onTap: () {
+        Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => const VerificationPage()),
+        );
+      },
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: color.withOpacity(0.12),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(icon, color: color),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title,
+                    style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: scheme.onSurface)),
+                const SizedBox(height: 2),
+                Text(subtitle,
+                    style: TextStyle(
+                        fontSize: 13,
+                        color: scheme.onSurface.withOpacity(0.65))),
+              ],
+            ),
+          ),
+          Icon(Icons.arrow_forward_ios_rounded,
+              size: 14, color: scheme.onSurface.withOpacity(0.5)),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPhotosTab(UserModel user) {
+    final scheme = Theme.of(context).colorScheme;
+    final photoAlbum = user.photoAlbum ?? [];
+    final canAdd = photoAlbum.length < 6;
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 80),
       children: [
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             Text(
-              'Фотографии',
-              style: GoogleFonts.poppins(
-                fontSize: 20,
-                fontWeight: FontWeight.bold,
-              ),
+              'Фотоальбом',
+              style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w600,
+                  color: scheme.onSurface),
             ),
             Text(
-              '${photos.length}/6',
-              style: GoogleFonts.poppins(
-                fontSize: 14,
-                color: Colors.grey[600],
-              ),
+              '${photoAlbum.length}/6',
+              style: TextStyle(
+                  fontSize: 14,
+                  color: scheme.onSurface.withOpacity(0.65)),
             ),
           ],
         ),
@@ -696,12 +865,12 @@ class _MyProfilePageState extends State<MyProfilePage> {
             mainAxisSpacing: 8,
             childAspectRatio: 1,
           ),
-          itemCount: photos.length + (canAdd ? 1 : 0),
+          itemCount: photoAlbum.length + (canAdd ? 1 : 0),
           itemBuilder: (context, index) {
-            if (index == photos.length && canAdd) {
+            if (index == photoAlbum.length && canAdd) {
               return _buildAddPhotoButton();
             }
-            return _buildPhotoItem(photos[index]);
+            return _buildPhotoItem(photoAlbum[index]);
           },
         ),
       ],
@@ -709,28 +878,29 @@ class _MyProfilePageState extends State<MyProfilePage> {
   }
 
   Widget _buildAddPhotoButton() {
+    final scheme = Theme.of(context).colorScheme;
+    final muted = scheme.onSurface.withOpacity(0.5);
     return GestureDetector(
       onTap: _isAddingPhoto ? null : _addPhotoToAlbum,
       child: Container(
         decoration: BoxDecoration(
-          color: Colors.grey[200],
+          color: scheme.surfaceContainerHighest,
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: Colors.grey[300]!, width: 2),
+          border: Border.all(color: Theme.of(context).dividerColor),
         ),
         child: _isAddingPhoto
-            ? const Center(child: CircularProgressIndicator())
+            ? Center(
+                child: CircularProgressIndicator(color: scheme.primary))
             : Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(Icons.add_photo_alternate, size: 32, color: Colors.grey[600]),
+                  Icon(Icons.add_photo_alternate_outlined,
+                      size: 28, color: muted),
                   const SizedBox(height: 4),
-                  Text(
-                    'Добавить',
-                    style: GoogleFonts.poppins(
-                      fontSize: 12,
-                      color: Colors.grey[600],
-                    ),
-                  ),
+                  Text('Добавить',
+                      style: TextStyle(
+                          fontSize: 12,
+                          color: scheme.onSurface.withOpacity(0.65))),
                 ],
               ),
       ),
@@ -740,6 +910,7 @@ class _MyProfilePageState extends State<MyProfilePage> {
   Widget _buildPhotoItem(String photoUrl) {
     return GestureDetector(
       onLongPress: () => _deletePhoto(photoUrl),
+      onTap: () => _openPhotoViewer(photoUrl),
       child: Container(
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(12),
@@ -747,11 +918,171 @@ class _MyProfilePageState extends State<MyProfilePage> {
             image: NetworkImage(photoUrl),
             fit: BoxFit.cover,
           ),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.1),
-              blurRadius: 4,
-              offset: const Offset(0, 2),
+        ),
+      ),
+    );
+  }
+
+  void _openPhotoViewer(String url) {
+    showDialog(
+      context: context,
+      barrierColor: Colors.black.withOpacity(0.9),
+      builder: (_) => GestureDetector(
+        onTap: () => Navigator.pop(context),
+        child: Center(
+          child: InteractiveViewer(
+            child: Image.network(url, fit: BoxFit.contain),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMusicTab(UserModel user) {
+    final scheme = Theme.of(context).colorScheme;
+    final muted = scheme.onSurface.withOpacity(0.65);
+    final albums = user.favoriteAlbums ?? const <FavoriteAlbum>[];
+    const maxAlbums = 12;
+    final canAdd = albums.length < maxAlbums;
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 80),
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              'Любимая музыка',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w600,
+                color: scheme.onSurface,
+              ),
+            ),
+            Text(
+              '${albums.length}/$maxAlbums',
+              style: TextStyle(
+                fontSize: 14,
+                color: muted,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Text(
+          'Альбомы из Last.fm. Подскажет людям, подходят ли вы по вкусу.',
+          style: TextStyle(
+            fontSize: 12.5,
+            color: muted,
+            height: 1.35,
+          ),
+        ),
+        const SizedBox(height: 14),
+        if (albums.isEmpty && canAdd)
+          _buildMusicEmptyState()
+        else
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 2,
+              crossAxisSpacing: 12,
+              mainAxisSpacing: 12,
+              childAspectRatio: 0.78,
+            ),
+            itemCount: albums.length + (canAdd ? 1 : 0),
+            itemBuilder: (context, index) {
+              if (index == albums.length && canAdd) {
+                return _buildAddAlbumTile();
+              }
+              return _buildAlbumTile(albums[index]);
+            },
+          ),
+      ],
+    );
+  }
+
+  Widget _buildMusicEmptyState() {
+    final scheme = Theme.of(context).colorScheme;
+    final muted = scheme.onSurface.withOpacity(0.65);
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Theme.of(context).dividerColor),
+      ),
+      child: Column(
+        children: [
+          Icon(Icons.library_music_outlined,
+              size: 40, color: scheme.onSurface.withOpacity(0.5)),
+          const SizedBox(height: 10),
+          Text(
+            'Пока пусто',
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w600,
+              color: scheme.onSurface,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Добавь любимые альбомы — это лучший способ рассказать о себе без слов.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 12.5,
+              color: muted,
+              height: 1.4,
+            ),
+          ),
+          const SizedBox(height: 14),
+          ElevatedButton.icon(
+            onPressed: _openAlbumPicker,
+            icon: const Icon(Icons.add_rounded),
+            label: const Text('Добавить альбом'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: scheme.primary,
+              foregroundColor: scheme.onPrimary,
+              elevation: 0,
+              padding: const EdgeInsets.symmetric(
+                  horizontal: 18, vertical: 12),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAddAlbumTile() {
+    final scheme = Theme.of(context).colorScheme;
+    return GestureDetector(
+      onTap: _openAlbumPicker,
+      child: Container(
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+            color: Theme.of(context).dividerColor,
+            style: BorderStyle.solid,
+          ),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.add_circle_outline_rounded,
+                size: 32, color: scheme.onSurface.withOpacity(0.5)),
+            const SizedBox(height: 6),
+            Text(
+              'Добавить\nальбом',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 12,
+                color: scheme.onSurface.withOpacity(0.65),
+                height: 1.3,
+              ),
             ),
           ],
         ),
@@ -759,52 +1090,222 @@ class _MyProfilePageState extends State<MyProfilePage> {
     );
   }
 
-  Widget _buildAboutSection(String about) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _buildAlbumTile(FavoriteAlbum album) {
+    return GestureDetector(
+      onLongPress: () => _confirmRemoveAlbum(album),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(14),
+        child: Stack(
+          fit: StackFit.expand,
           children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  'О себе',
-                  style: GoogleFonts.poppins(
-                    fontSize: 20,
-                    fontWeight: FontWeight.bold,
+            if (album.imageUrl != null && album.imageUrl!.isNotEmpty)
+              Image.network(
+                album.imageUrl!,
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) => _albumFallback(album),
+              )
+            else
+              _albumFallback(album),
+            Positioned.fill(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Colors.transparent,
+                      Colors.black.withOpacity(0.65),
+                    ],
+                    stops: const [0.55, 1.0],
                   ),
                 ),
-                IconButton(
-                  icon: const Icon(Icons.edit, size: 20),
-                  onPressed: () => _showEditAboutDialog(about),
-                  color: ColorConstants.favorite,
-                ),
-              ],
+              ),
             ),
-            const SizedBox(height: 8),
-            Text(
-              about.isEmpty ? 'Расскажите о себе...' : about,
-              style: GoogleFonts.poppins(
-                fontSize: 15,
-                height: 1.6,
-                color: about.isEmpty ? Colors.grey[400] : Colors.black87,
+            Positioned(
+              left: 10,
+              right: 10,
+              bottom: 10,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    album.name,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      height: 1.2,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    album.artist,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: Colors.white.withOpacity(0.85),
+                      fontSize: 11.5,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Positioned(
+              top: 6,
+              right: 6,
+              child: Material(
+                color: Colors.black.withOpacity(0.55),
+                shape: const CircleBorder(),
+                child: InkWell(
+                  customBorder: const CircleBorder(),
+                  onTap: () => _confirmRemoveAlbum(album),
+                  child: const Padding(
+                    padding: EdgeInsets.all(4),
+                    child: Icon(
+                      Icons.close_rounded,
+                      size: 16,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
               ),
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _albumFallback(FavoriteAlbum album) {
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF4A4A55), Color(0xFF1E1E24)],
+        ),
+      ),
+      alignment: Alignment.center,
+      child: const Icon(Icons.album_rounded,
+          color: Colors.white54, size: 44),
+    );
+  }
+
+  Future<void> _openAlbumPicker() async {
+    if (currentUser == null) return;
+    final user = await _firestoreService.getUserProfile(currentUser!.uid);
+    final existing = user?.favoriteAlbums ?? const <FavoriteAlbum>[];
+    if (!mounted) return;
+    final picked = await Navigator.push<FavoriteAlbum>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => AlbumPickerPage(alreadyAdded: existing),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    try {
+      await _firestoreService.addFavoriteAlbum(currentUser!.uid, picked);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('«${picked.name}» добавлен в твою музыку'),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 1),
+      ));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('Не удалось сохранить: $e'),
+        behavior: SnackBarBehavior.floating,
+      ));
+    }
+  }
+
+  Future<void> _confirmRemoveAlbum(FavoriteAlbum album) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('Убрать альбом?'),
+        content: Text('«${album.name}» — ${album.artist}'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Отмена'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: TextButton.styleFrom(foregroundColor: AppColors.error),
+            child: const Text('Убрать'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || currentUser == null) return;
+    try {
+      await _firestoreService.removeFavoriteAlbum(
+          currentUser!.uid, album);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('Ошибка: $e'),
+        behavior: SnackBarBehavior.floating,
+      ));
+    }
+  }
+}
+
+class _CardContainer extends StatelessWidget {
+  final Widget child;
+  final VoidCallback? onTap;
+  const _CardContainer({Key? key, required this.child, this.onTap})
+      : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Material(
+      color: scheme.surface,
+      borderRadius: BorderRadius.circular(16),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: Theme.of(context).dividerColor),
+          ),
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
+class _ProfileTabBar extends StatelessWidget implements PreferredSizeWidget {
+  const _ProfileTabBar({Key? key}) : super(key: key);
+
+  @override
+  Size get preferredSize => const Size.fromHeight(48);
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      color: scheme.surface,
+      child: TabBar(
+        indicatorColor: scheme.primary,
+        indicatorWeight: 2.5,
+        labelColor: scheme.onSurface,
+        unselectedLabelColor: scheme.onSurface.withOpacity(0.5),
+        labelStyle:
+            const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+        tabs: const [
+          Tab(text: 'О себе'),
+          Tab(text: 'Фотоальбом'),
+          Tab(text: 'Музыка'),
+        ],
       ),
     );
   }

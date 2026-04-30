@@ -1,4 +1,3 @@
-// lib/services/location_service.dart
 
 import 'package:flutter/foundation.dart' show kIsWeb, kDebugMode;
 import 'package:geolocator/geolocator.dart';
@@ -115,7 +114,7 @@ class LocationService {
 
       debugPrint('✅ Position obtained: ${position.latitude}, ${position.longitude}');
 
-      String city = 'Астана';
+      String city = 'Неизвестно';
       String country = 'Казахстан';
 
       try {

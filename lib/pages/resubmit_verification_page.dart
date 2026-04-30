@@ -1,4 +1,3 @@
-// lib/pages/resubmit_verification_page.dart
 
 import 'dart:io';
 import 'dart:typed_data';

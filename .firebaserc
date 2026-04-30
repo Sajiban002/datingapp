@@ -1,0 +1,8 @@
+{
+  "projects": {
+    "prod": "datingapp-1916b",
+    "default": "datingapp-1916b"
+  },
+  "targets": {},
+  "etags": {}
+}

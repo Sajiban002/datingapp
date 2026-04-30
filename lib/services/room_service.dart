@@ -1,0 +1,478 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:dating_app/models/room_model.dart';
+import 'package:dating_app/utils/app_logger.dart';
+
+class RoomService {
+  RoomService({FirebaseFirestore? firestore})
+      : _db = firestore ?? FirebaseFirestore.instance;
+
+  static const String _tag = 'RoomService';
+  static const String _col = 'rooms';
+
+  final FirebaseFirestore _db;
+
+  Stream<List<RoomModel>> watchRooms({
+    bool verifiedOnlyFilter = false,
+    String? categoryId,
+  }) {
+    Query<Map<String, dynamic>> q = _db.collection(_col);
+    if (verifiedOnlyFilter) {
+      q = q.where('verifiedOnly', isEqualTo: true);
+    }
+    if (categoryId != null && categoryId.isNotEmpty) {
+      q = q.where('category', isEqualTo: categoryId);
+    }
+    q = q.orderBy('lastMessageAt', descending: true).limit(100);
+
+    return q
+        .snapshots()
+        .map((snap) =>
+            snap.docs.map((d) => RoomModel.fromFirestore(d)).toList())
+        .handleError((e, st) {
+      AppLogger.w(_tag, 'watchRooms error: $e');
+    }, test: _isPermissionError);
+  }
+
+  Stream<RoomModel> watchRoom(String roomId) {
+    return _db
+        .collection(_col)
+        .doc(roomId)
+        .snapshots()
+        .map((d) => RoomModel.fromFirestore(d))
+        .handleError((e, st) {
+      AppLogger.w(_tag, 'watchRoom error: $e');
+    }, test: _isPermissionError);
+  }
+
+  Future<String> createRoom({
+    required String title,
+    required String category,
+    String? description,
+    required String createdBy,
+    required String createdByName,
+    required bool createdByVerified,
+    required int maxParticipants,
+    required RoomGenderFilter genderFilter,
+    required bool verifiedOnly,
+    RoomJoinMode joinMode = RoomJoinMode.open,
+  }) async {
+    try {
+      final doc = await _db.collection(_col).add({
+        'title': title.trim(),
+        'category': category,
+        if (description != null && description.trim().isNotEmpty)
+          'description': description.trim(),
+        'createdBy': createdBy,
+        'createdByName': createdByName,
+        'createdByVerified': createdByVerified,
+        'maxParticipants': maxParticipants,
+        'genderFilter': genderFilter.name,
+        'verifiedOnly': verifiedOnly,
+        'participants': [createdBy],
+        'createdAt': FieldValue.serverTimestamp(),
+        'lastMessage': 'Комната создана',
+        'lastMessageAt': FieldValue.serverTimestamp(),
+        'theme': 'default',
+        'joinMode': joinMode.name,
+        'pendingRequests': const <String>[],
+      });
+      await _sendSystemMessage(
+        doc.id,
+        '$createdByName создал(а) комнату',
+      );
+      AppLogger.i(_tag, 'createRoom ${doc.id}');
+      return doc.id;
+    } catch (e, st) {
+      AppLogger.e(_tag, 'createRoom failed', error: e, stackTrace: st);
+      rethrow;
+    }
+  }
+
+  Future<JoinResult> join(RoomModel room, {
+    required String userId,
+    required String userName,
+  }) async {
+    if (room.participants.contains(userId)) return JoinResult.alreadyIn;
+    if (room.isFull) {
+      throw StateError('Комната заполнена');
+    }
+    try {
+      if (room.joinMode == RoomJoinMode.approval) {
+        if (room.pendingRequests.contains(userId)) {
+          return JoinResult.pending;
+        }
+        await _db.collection(_col).doc(room.id).update({
+          'pendingRequests': FieldValue.arrayUnion([userId]),
+        });
+        return JoinResult.pending;
+      }
+
+      await _db.collection(_col).doc(room.id).update({
+        'participants': FieldValue.arrayUnion([userId]),
+      });
+      await _sendSystemMessage(room.id, '$userName присоединился(ась)');
+      return JoinResult.joined;
+    } catch (e, st) {
+      AppLogger.e(_tag, 'join failed', error: e, stackTrace: st);
+      rethrow;
+    }
+  }
+
+  Future<void> approveJoinRequest({
+    required String roomId,
+    required String userId,
+    required String userName,
+  }) async {
+    try {
+      await _db.collection(_col).doc(roomId).update({
+        'pendingRequests': FieldValue.arrayRemove([userId]),
+        'participants': FieldValue.arrayUnion([userId]),
+      });
+      await _sendSystemMessage(roomId, '$userName присоединился(ась)');
+    } catch (e, st) {
+      AppLogger.e(_tag, 'approveJoinRequest failed',
+          error: e, stackTrace: st);
+      rethrow;
+    }
+  }
+
+  Future<void> rejectJoinRequest({
+    required String roomId,
+    required String userId,
+  }) async {
+    try {
+      await _db.collection(_col).doc(roomId).update({
+        'pendingRequests': FieldValue.arrayRemove([userId]),
+      });
+    } catch (e, st) {
+      AppLogger.e(_tag, 'rejectJoinRequest failed',
+          error: e, stackTrace: st);
+      rethrow;
+    }
+  }
+
+  Future<void> kickMember({
+    required String roomId,
+    required String userId,
+    required String userName,
+  }) async {
+    try {
+      await _db.collection(_col).doc(roomId).update({
+        'participants': FieldValue.arrayRemove([userId]),
+      });
+      await _sendSystemMessage(roomId, '$userName удалён(а) из комнаты');
+    } catch (e, st) {
+      AppLogger.e(_tag, 'kickMember failed', error: e, stackTrace: st);
+      rethrow;
+    }
+  }
+
+  Future<void> leave(String roomId, {
+    required String userId,
+    required String userName,
+  }) async {
+    try {
+      await _db.collection(_col).doc(roomId).update({
+        'participants': FieldValue.arrayRemove([userId]),
+      });
+      await _sendSystemMessage(roomId, '$userName вышел(ла)');
+    } catch (e, st) {
+      AppLogger.e(_tag, 'leave failed', error: e, stackTrace: st);
+    }
+  }
+
+  Future<void> changeTheme({
+    required String roomId,
+    required String themeId,
+    required String themeLabel,
+    required String userName,
+  }) async {
+    try {
+      await _db.collection(_col).doc(roomId).update({
+        'theme': themeId,
+      });
+      await _sendSystemMessage(
+        roomId,
+        '$userName поменял(а) тему на «$themeLabel»',
+      );
+      AppLogger.i(_tag, 'changeTheme $roomId -> $themeId');
+    } catch (e, st) {
+      AppLogger.e(_tag, 'changeTheme failed', error: e, stackTrace: st);
+      rethrow;
+    }
+  }
+
+  Future<void> deleteRoom(String roomId) async {
+    try {
+      final msgs = await _db
+          .collection(_col)
+          .doc(roomId)
+          .collection('messages')
+          .get();
+      final batch = _db.batch();
+      for (final m in msgs.docs) {
+        batch.delete(m.reference);
+      }
+      batch.delete(_db.collection(_col).doc(roomId));
+      await batch.commit();
+    } catch (e, st) {
+      AppLogger.e(_tag, 'deleteRoom failed', error: e, stackTrace: st);
+      rethrow;
+    }
+  }
+
+  Stream<List<RoomMessage>> watchMessages(String roomId) {
+    return _db
+        .collection(_col)
+        .doc(roomId)
+        .collection('messages')
+        .orderBy('sentAt', descending: false)
+        .limit(200)
+        .snapshots()
+        .map((snap) => snap.docs
+            .map((d) => RoomMessage.fromFirestore(d))
+            .toList())
+        .handleError((e, st) {
+      AppLogger.w(_tag, 'watchMessages error: $e');
+    }, test: _isPermissionError);
+  }
+
+  static bool _isPermissionError(dynamic e) {
+    final s = e.toString().toLowerCase();
+    return s.contains('permission-denied') ||
+        s.contains('insufficient permissions');
+  }
+
+  Future<void> sendImageMessage({
+    required String roomId,
+    required String authorId,
+    required String authorName,
+    required bool authorVerified,
+    required String imageUrl,
+  }) async {
+    try {
+      final now = DateTime.now();
+      await _db
+          .collection(_col)
+          .doc(roomId)
+          .collection('messages')
+          .add({
+        'authorId': authorId,
+        'authorName': authorName,
+        'authorVerified': authorVerified,
+        'text': '',
+        'imageUrl': imageUrl,
+        'sentAt': Timestamp.fromDate(now),
+        'isSystem': false,
+      });
+      await _db.collection(_col).doc(roomId).update({
+        'lastMessage': '📷 Фото',
+        'lastMessageAt': Timestamp.fromDate(now),
+      });
+    } catch (e, st) {
+      AppLogger.e(_tag, 'sendImageMessage failed', error: e, stackTrace: st);
+      rethrow;
+    }
+  }
+
+  Future<void> deleteMessage({
+    required String roomId,
+    required String messageId,
+    required String currentUserId,
+  }) async {
+    try {
+      final roomRef = _db.collection(_col).doc(roomId);
+      final msgRef = roomRef.collection('messages').doc(messageId);
+
+      final roomSnap = await roomRef.get();
+      final msgSnap = await msgRef.get();
+      if (!roomSnap.exists || !msgSnap.exists) return;
+
+      final isCreator =
+          roomSnap.data()?['createdBy'] == currentUserId;
+      final isAuthor =
+          msgSnap.data()?['authorId'] == currentUserId;
+
+      if (!isCreator && !isAuthor) {
+        throw Exception('Удалить может только автор или создатель комнаты');
+      }
+
+      await msgRef.update({
+        'deleted': true,
+        'text': '',
+        'voiceUrl': null,
+        'stickerUrl': null,
+        'videoNoteUrl': null,
+        'imageUrl': null,
+        'deletedAt': FieldValue.serverTimestamp(),
+        'deletedBy': currentUserId,
+      });
+    } catch (e, st) {
+      AppLogger.e(_tag, 'deleteMessage failed', error: e, stackTrace: st);
+      rethrow;
+    }
+  }
+
+  Future<void> sendMessage({
+    required String roomId,
+    required String authorId,
+    required String authorName,
+    required bool authorVerified,
+    required String text,
+  }) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+    try {
+      final now = DateTime.now();
+      await _db
+          .collection(_col)
+          .doc(roomId)
+          .collection('messages')
+          .add({
+        'authorId': authorId,
+        'authorName': authorName,
+        'authorVerified': authorVerified,
+        'text': trimmed,
+        'sentAt': Timestamp.fromDate(now),
+        'isSystem': false,
+      });
+      await _db.collection(_col).doc(roomId).update({
+        'lastMessage': trimmed,
+        'lastMessageAt': Timestamp.fromDate(now),
+      });
+    } catch (e, st) {
+      AppLogger.e(_tag, 'sendMessage failed', error: e, stackTrace: st);
+      rethrow;
+    }
+  }
+
+  Future<void> sendSticker({
+    required String roomId,
+    required String authorId,
+    required String authorName,
+    required bool authorVerified,
+    required String stickerUrl,
+  }) async {
+    try {
+      final now = DateTime.now();
+      await _db
+          .collection(_col)
+          .doc(roomId)
+          .collection('messages')
+          .add({
+        'authorId': authorId,
+        'authorName': authorName,
+        'authorVerified': authorVerified,
+        'text': '',
+        'stickerUrl': stickerUrl,
+        'sentAt': Timestamp.fromDate(now),
+        'isSystem': false,
+      });
+      await _db.collection(_col).doc(roomId).update({
+        'lastMessage': 'Стикер',
+        'lastMessageAt': Timestamp.fromDate(now),
+      });
+    } catch (e, st) {
+      AppLogger.e(_tag, 'sendSticker failed', error: e, stackTrace: st);
+      rethrow;
+    }
+  }
+
+  Future<void> sendVoiceMessage({
+    required String roomId,
+    required String authorId,
+    required String authorName,
+    required bool authorVerified,
+    required String voiceUrl,
+    required int durationMs,
+  }) async {
+    try {
+      final now = DateTime.now();
+      await _db
+          .collection(_col)
+          .doc(roomId)
+          .collection('messages')
+          .add({
+        'authorId': authorId,
+        'authorName': authorName,
+        'authorVerified': authorVerified,
+        'text': '',
+        'voiceUrl': voiceUrl,
+        'voiceDurationMs': durationMs,
+        'sentAt': Timestamp.fromDate(now),
+        'isSystem': false,
+      });
+      await _db.collection(_col).doc(roomId).update({
+        'lastMessage': '🎤 Голосовое сообщение',
+        'lastMessageAt': Timestamp.fromDate(now),
+      });
+    } catch (e, st) {
+      AppLogger.e(_tag, 'sendVoiceMessage failed', error: e, stackTrace: st);
+      rethrow;
+    }
+  }
+
+  Future<void> sendVideoNote({
+    required String roomId,
+    required String authorId,
+    required String authorName,
+    required bool authorVerified,
+    required String videoUrl,
+    required int durationMs,
+    String? thumbUrl,
+  }) async {
+    try {
+      final now = DateTime.now();
+      await _db
+          .collection(_col)
+          .doc(roomId)
+          .collection('messages')
+          .add({
+        'authorId': authorId,
+        'authorName': authorName,
+        'authorVerified': authorVerified,
+        'text': '',
+        'videoNoteUrl': videoUrl,
+        'videoNoteDurationMs': durationMs,
+        if (thumbUrl != null) 'videoNoteThumbUrl': thumbUrl,
+        'sentAt': Timestamp.fromDate(now),
+        'isSystem': false,
+      });
+      await _db.collection(_col).doc(roomId).update({
+        'lastMessage': '🎥 Видео-кружок',
+        'lastMessageAt': Timestamp.fromDate(now),
+      });
+    } catch (e, st) {
+      AppLogger.e(_tag, 'sendVideoNote failed', error: e, stackTrace: st);
+      rethrow;
+    }
+  }
+
+  Future<void> _sendSystemMessage(String roomId, String text) async {
+    final now = DateTime.now();
+    await _db
+        .collection(_col)
+        .doc(roomId)
+        .collection('messages')
+        .add({
+      'authorId': 'system',
+      'authorName': 'system',
+      'authorVerified': false,
+      'text': text,
+      'sentAt': Timestamp.fromDate(now),
+      'isSystem': true,
+    });
+    await _db.collection(_col).doc(roomId).update({
+      'lastMessage': text,
+      'lastMessageAt': Timestamp.fromDate(now),
+    });
+  }
+}
+
+enum JoinResult {
+  alreadyIn,
+
+  joined,
+
+  pending,
+}

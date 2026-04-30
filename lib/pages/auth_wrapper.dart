@@ -1,49 +1,28 @@
-// lib/pages/auth_wrapper.dart
 
-import 'package:flutter/material.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:dating_app/pages/welcome_page.dart';
-import 'package:dating_app/pages/profile_setup_page.dart';
 import 'package:dating_app/pages/main_navigation_page.dart';
-import 'package:dating_app/pages/verification_pending_page.dart';
+import 'package:dating_app/pages/profile_setup_page.dart';
+import 'package:dating_app/pages/welcome_page.dart';
+import 'package:dating_app/theme/app_colors.dart';
+import 'package:dating_app/utils/app_logger.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/material.dart';
 
 class AuthWrapper extends StatelessWidget {
   const AuthWrapper({super.key});
 
-  /// Проверяет статус профиля и верификации пользователя
-  Future<Map<String, dynamic>> _checkUserStatus(String uid) async {
+  static const String _tag = 'AuthWrapper';
+
+  Future<bool> _isProfileComplete(String uid) async {
     try {
       final doc = await FirebaseFirestore.instance
           .collection('users')
           .doc(uid)
           .get();
-      
-      if (!doc.exists) {
-        return {
-          'isProfileComplete': false,
-          'verificationStatus': 'notSubmitted',
-        };
-      }
-      
-      final data = doc.data();
-      if (data == null) {
-        return {
-          'isProfileComplete': false,
-          'verificationStatus': 'notSubmitted',
-        };
-      }
-      
-      return {
-        'isProfileComplete': data['isProfileComplete'] ?? false,
-        'verificationStatus': data['verificationStatus'] ?? 'notSubmitted',
-      };
-    } catch (e) {
-      print("Ошибка при проверке статуса пользователя: $e");
-      return {
-        'isProfileComplete': false,
-        'verificationStatus': 'notSubmitted',
-      };
+      return doc.data()?['isProfileComplete'] == true;
+    } catch (e, st) {
+      AppLogger.e(_tag, 'status check failed', error: e, stackTrace: st);
+      return false;
     }
   }
 
@@ -52,68 +31,41 @@ class AuthWrapper extends StatelessWidget {
     return StreamBuilder<User?>(
       stream: FirebaseAuth.instance.authStateChanges(),
       builder: (context, authSnapshot) {
-        
         if (authSnapshot.connectionState == ConnectionState.waiting) {
-          return const Scaffold(
-            body: Center(
-              child: CircularProgressIndicator(),
-            ),
-          );
+          return const _LoadingScreen();
         }
-        
-        // Если НЕ авторизован - показываем WelcomePage
+
         if (!authSnapshot.hasData || authSnapshot.data == null) {
           return const WelcomePage();
         }
-        
+
         final user = authSnapshot.data!;
-        
-        // Проверяем статус профиля и верификации
-        return FutureBuilder<Map<String, dynamic>>(
-          future: _checkUserStatus(user.uid),
-          builder: (context, statusSnapshot) {
-            
-            if (statusSnapshot.connectionState == ConnectionState.waiting) {
-              return const Scaffold(
-                body: Center(
-                  child: CircularProgressIndicator(),
-                ),
-              );
+
+        return FutureBuilder<bool>(
+          future: _isProfileComplete(user.uid),
+          builder: (context, snap) {
+            if (snap.connectionState == ConnectionState.waiting) {
+              return const _LoadingScreen();
             }
-            
-            final status = statusSnapshot.data ?? {
-              'isProfileComplete': false,
-              'verificationStatus': 'notSubmitted',
-            };
-            
-            final isProfileComplete = status['isProfileComplete'] as bool;
-            final verificationStatus = status['verificationStatus'] as String;
-            
-            // ЛОГИКА НАВИГАЦИИ:
-            
-            // 1. Если профиль не завершен - идем на настройку профиля
-            if (!isProfileComplete) {
-              return const ProfileSetupPage();
-            }
-            
-            // 2. Если профиль завершен, но верификация на рассмотрении - экран ожидания
-            if (verificationStatus == 'pending') {
-              return const VerificationPendingPage();
-            }
-            
-            if (verificationStatus == 'approved' || verificationStatus == 'notSubmitted') {
-              return const MainNavigationPage();
-            }
-            
-            if (verificationStatus == 'rejected') {
-              return const VerificationPendingPage();
-            }
-            
-            // Fallback - в приложение
+            final complete = snap.data ?? false;
+            if (!complete) return const ProfileSetupPage();
             return const MainNavigationPage();
           },
         );
       },
+    );
+  }
+}
+
+class _LoadingScreen extends StatelessWidget {
+  const _LoadingScreen();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Scaffold(
+      body: Center(
+        child: CircularProgressIndicator(color: AppColors.brand),
+      ),
     );
   }
 }

@@ -1,0 +1,214 @@
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:dating_app/models/user_model.dart';
+import 'package:dating_app/services/storage_service.dart';
+import 'package:dating_app/utils/app_logger.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+
+class VerificationService {
+  VerificationService({
+    FirebaseFirestore? firestore,
+    StorageService? storageService,
+  })  : _db = firestore ?? FirebaseFirestore.instance,
+        _storage = storageService ?? StorageService();
+
+  static const String _tag = 'VerificationService';
+  static const String _usersCollection = 'users';
+  static const String _requestsCollection = 'verification_requests';
+  static const String _notificationsCollection = 'notifications';
+
+  final FirebaseFirestore _db;
+  final StorageService _storage;
+
+  Future<void> submitRequest({
+    required String userId,
+    required dynamic selfie,
+    required dynamic document,
+    String documentType = 'passport',
+  }) async {
+    try {
+      AppLogger.i(_tag, 'Отправка заявки верификации для $userId');
+
+      final selfieUrl =
+          await _storage.uploadVerificationDocument(userId, selfie, 'selfie');
+      final documentUrl = await _storage.uploadVerificationDocument(
+          userId, document, documentType);
+
+      if (selfieUrl == null || documentUrl == null) {
+        throw Exception('Не удалось загрузить документы');
+      }
+
+      final now = FieldValue.serverTimestamp();
+
+      await _db.collection(_requestsCollection).doc(userId).set({
+        'userId': userId,
+        'selfieUrl': selfieUrl,
+        'documentUrl': documentUrl,
+        'documentType': documentType,
+        'status': 'pending',
+        'submittedAt': now,
+      });
+
+      await _db.collection(_usersCollection).doc(userId).update({
+        'verificationStatus': 'pending',
+        'isVerified': false,
+        'verificationSubmittedAt': now,
+        'verificationReviewedAt': null,
+        'verificationNotes': null,
+      });
+    } catch (e, st) {
+      AppLogger.e(_tag, 'Ошибка при отправке заявки',
+          error: e, stackTrace: st);
+      rethrow;
+    }
+  }
+
+  Future<VerificationRequest?> getMyRequest(String userId) async {
+    try {
+      final doc =
+          await _db.collection(_requestsCollection).doc(userId).get();
+      if (!doc.exists) return null;
+      return VerificationRequest.fromFirestore(doc);
+    } catch (e, st) {
+      AppLogger.e(_tag, 'Ошибка при получении заявки',
+          error: e, stackTrace: st);
+      return null;
+    }
+  }
+
+  Stream<VerificationStatus> watchStatus(String userId) {
+    return _db
+        .collection(_usersCollection)
+        .doc(userId)
+        .snapshots()
+        .map((doc) {
+      final raw = doc.data()?['verificationStatus'] as String?;
+      if (raw == null) return VerificationStatus.notSubmitted;
+      return VerificationStatus.values.firstWhere(
+        (e) => e.toString() == 'VerificationStatus.$raw',
+        orElse: () => VerificationStatus.notSubmitted,
+      );
+    }).handleError((e, st) {
+      AppLogger.w(_tag, 'watchStatus error: $e');
+    }, test: (e) {
+      final s = e.toString().toLowerCase();
+      return s.contains('permission-denied') ||
+          s.contains('insufficient permissions');
+    });
+  }
+
+  Future<void> resetToNotSubmitted(String userId) async {
+    try {
+      await _db.collection(_usersCollection).doc(userId).update({
+        'verificationStatus': 'notSubmitted',
+        'verificationNotes': null,
+      });
+      await _db.collection(_requestsCollection).doc(userId).delete();
+    } catch (e, st) {
+      AppLogger.e(_tag, 'Ошибка при сбросе статуса',
+          error: e, stackTrace: st);
+      rethrow;
+    }
+  }
+
+  Future<void> approve(String userId) async {
+    try {
+      final reviewer = FirebaseAuth.instance.currentUser?.uid;
+      final now = FieldValue.serverTimestamp();
+
+      final batch = _db.batch();
+      batch.update(
+        _db.collection(_requestsCollection).doc(userId),
+        {
+          'status': 'approved',
+          'reviewedAt': now,
+          'reviewedBy': reviewer,
+          'reviewNotes': null,
+        },
+      );
+      batch.update(
+        _db.collection(_usersCollection).doc(userId),
+        {
+          'isVerified': true,
+          'verificationStatus': 'approved',
+          'verificationReviewedAt': now,
+          'verificationNotes': null,
+        },
+      );
+      await batch.commit();
+      await _pushNotification(
+        userId: userId,
+        title: 'Верификация одобрена',
+        body: 'Твой профиль теперь с галочкой. Удачных знакомств!',
+        kind: 'verification_approved',
+      );
+      AppLogger.i(_tag, 'Одобрена верификация пользователя $userId');
+    } catch (e, st) {
+      AppLogger.e(_tag, 'Ошибка при одобрении',
+          error: e, stackTrace: st);
+      rethrow;
+    }
+  }
+
+  Future<void> reject(String userId, {required String reason}) async {
+    try {
+      final reviewer = FirebaseAuth.instance.currentUser?.uid;
+      final now = FieldValue.serverTimestamp();
+      final notes = reason.trim().isEmpty
+          ? 'Документы не соответствуют требованиям'
+          : reason.trim();
+
+      final batch = _db.batch();
+      batch.update(
+        _db.collection(_requestsCollection).doc(userId),
+        {
+          'status': 'rejected',
+          'reviewedAt': now,
+          'reviewedBy': reviewer,
+          'reviewNotes': notes,
+        },
+      );
+      batch.update(
+        _db.collection(_usersCollection).doc(userId),
+        {
+          'isVerified': false,
+          'verificationStatus': 'rejected',
+          'verificationReviewedAt': now,
+          'verificationNotes': notes,
+        },
+      );
+      await batch.commit();
+      await _pushNotification(
+        userId: userId,
+        title: 'Верификация отменена',
+        body: notes,
+        kind: 'verification_rejected',
+      );
+      AppLogger.i(_tag, 'Отклонена верификация пользователя $userId');
+    } catch (e, st) {
+      AppLogger.e(_tag, 'Ошибка при отклонении',
+          error: e, stackTrace: st);
+      rethrow;
+    }
+  }
+
+  Future<void> _pushNotification({
+    required String userId,
+    required String title,
+    required String body,
+    required String kind,
+  }) async {
+    try {
+      await _db.collection(_notificationsCollection).add({
+        'userId': userId,
+        'title': title,
+        'body': body,
+        'kind': kind,
+        'read': false,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+    } catch (e) {
+      AppLogger.w(_tag, 'pushNotification failed: $e');
+    }
+  }
+}

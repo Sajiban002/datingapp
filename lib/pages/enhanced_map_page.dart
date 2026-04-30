@@ -1,4 +1,3 @@
-// lib/pages/enhanced_map_page.dart
 
 import 'dart:async';
 import 'package:flutter/material.dart';
@@ -9,6 +8,8 @@ import 'package:dating_app/models/user_model.dart';
 import 'package:dating_app/services/firestore_service.dart';
 import 'package:dating_app/services/location_service.dart';
 import 'package:dating_app/services/map_service.dart';
+import 'package:dating_app/theme/map_styles.dart';
+import 'package:dating_app/theme/theme_controller.dart';
 import 'package:dating_app/widgets/map_user_card.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 
@@ -39,12 +40,10 @@ class _EnhancedMapPageState extends State<EnhancedMapPage> with SingleTickerProv
   late AnimationController _animationController;
   late Animation<Offset> _slideAnimation;
 
-  // Фильтры
   double _radiusKm = 50.0;
   bool _showOnlineOnly = false;
   bool _showVerifiedOnly = false;
 
-  // Темная тема карты
   static const String _darkMapStyle = '''
   [
     {
@@ -191,13 +190,21 @@ class _EnhancedMapPageState extends State<EnhancedMapPage> with SingleTickerProv
       parent: _animationController,
       curve: Curves.easeOut,
     ));
+    themeController.addListener(_onThemeChanged);
     _initializeMap();
   }
 
   @override
   void dispose() {
+    themeController.removeListener(_onThemeChanged);
     _animationController.dispose();
     super.dispose();
+  }
+
+  void _onThemeChanged() async {
+    if (!_mapController.isCompleted) return;
+    final c = await _mapController.future;
+    await c.setMapStyle(mapStyleFor(isDark: themeController.isDark));
   }
 
   Future<void> _initializeMap() async {
@@ -246,7 +253,6 @@ class _EnhancedMapPageState extends State<EnhancedMapPage> with SingleTickerProv
 
       List<UserModel> users = await _firestoreService.getAllUsersWithLocation(currentUserId);
 
-      // Применяем фильтры
       users = MapService.filterUsersByRadius(
         users,
         _currentLocation!.latitude,
@@ -275,7 +281,6 @@ class _EnhancedMapPageState extends State<EnhancedMapPage> with SingleTickerProv
   Future<void> _createMarkers() async {
     final markers = <Marker>{};
 
-    // Маркер текущего пользователя
     if (_currentLocation != null && _currentUser != null) {
       markers.add(
         Marker(
@@ -291,7 +296,6 @@ class _EnhancedMapPageState extends State<EnhancedMapPage> with SingleTickerProv
       );
     }
 
-    // Маркеры других пользователей
     for (var user in _nearbyUsers) {
       if (user.location != null) {
         markers.add(
@@ -400,7 +404,6 @@ class _EnhancedMapPageState extends State<EnhancedMapPage> with SingleTickerProv
                 ),
                 const SizedBox(height: 24),
                 
-                // Радиус поиска
                 Text(
                   'Радиус поиска: ${_radiusKm.round()} км',
                   style: const TextStyle(
@@ -424,7 +427,6 @@ class _EnhancedMapPageState extends State<EnhancedMapPage> with SingleTickerProv
                 
                 const SizedBox(height: 16),
                 
-                // Только онлайн
                 SwitchListTile(
                   title: const Text('Только онлайн'),
                   value: _showOnlineOnly,
@@ -436,7 +438,6 @@ class _EnhancedMapPageState extends State<EnhancedMapPage> with SingleTickerProv
                   },
                 ),
                 
-                // Только верифицированные
                 SwitchListTile(
                   title: const Text('Только верифицированные'),
                   value: _showVerifiedOnly,
@@ -450,7 +451,6 @@ class _EnhancedMapPageState extends State<EnhancedMapPage> with SingleTickerProv
                 
                 const SizedBox(height: 24),
                 
-                // Кнопка применить
                 SizedBox(
                   width: double.infinity,
                   child: ElevatedButton(
@@ -572,11 +572,11 @@ class _EnhancedMapPageState extends State<EnhancedMapPage> with SingleTickerProv
     return Scaffold(
       body: Stack(
         children: [
-          // Карта
           GoogleMap(
             onMapCreated: (controller) {
               _mapController.complete(controller);
-              controller.setMapStyle(_darkMapStyle);
+              controller.setMapStyle(
+                  mapStyleFor(isDark: themeController.isDark));
             },
             initialCameraPosition: CameraPosition(
               target: _currentLocation != null
@@ -594,7 +594,6 @@ class _EnhancedMapPageState extends State<EnhancedMapPage> with SingleTickerProv
             },
           ),
 
-          // Верхняя панель
           SafeArea(
             child: Padding(
               padding: const EdgeInsets.all(16),
@@ -623,7 +622,6 @@ class _EnhancedMapPageState extends State<EnhancedMapPage> with SingleTickerProv
             ),
           ),
 
-          // Информационная панель
           Positioned(
             bottom: 20,
             left: 20,
@@ -631,7 +629,6 @@ class _EnhancedMapPageState extends State<EnhancedMapPage> with SingleTickerProv
             child: _buildInfoPanel(),
           ),
 
-          // Список пользователей
           if (_showUsersList) _buildUsersList(),
         ],
       ),
@@ -820,7 +817,6 @@ class _EnhancedMapPageState extends State<EnhancedMapPage> with SingleTickerProv
     );
   }
 
-  // --- НАЧАЛО ВОССТАНОВЛЕННОГО КОДА ---
   Widget _buildUsersList() {
     return SlideTransition(
       position: _slideAnimation,
@@ -829,7 +825,6 @@ class _EnhancedMapPageState extends State<EnhancedMapPage> with SingleTickerProv
         child: SafeArea(
           child: Column(
             children: [
-              // Заголовок списка
               Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
@@ -860,7 +855,6 @@ class _EnhancedMapPageState extends State<EnhancedMapPage> with SingleTickerProv
                 ),
               ),
               
-              // Список пользователей
               Expanded(
                 child: _nearbyUsers.isEmpty
                     ? Center(
@@ -902,8 +896,8 @@ class _EnhancedMapPageState extends State<EnhancedMapPage> with SingleTickerProv
                             user: user,
                             distanceKm: distanceKm,
                             onTap: () {
-                              _toggleUsersList(); // Скрываем список
-                              _centerMapAndShowDetails(user); // Центрируем карту и показываем детали
+                              _toggleUsersList();
+                              _centerMapAndShowDetails(user);
                             },
                           );
                         },
@@ -916,7 +910,6 @@ class _EnhancedMapPageState extends State<EnhancedMapPage> with SingleTickerProv
     );
   }
 
-  // Новый вспомогательный метод для лучшей логики
   Future<void> _centerMapAndShowDetails(UserModel user) async {
     if (user.location == null) return;
 
@@ -925,12 +918,11 @@ class _EnhancedMapPageState extends State<EnhancedMapPage> with SingleTickerProv
       CameraUpdate.newCameraPosition(
         CameraPosition(
           target: LatLng(user.location!.latitude, user.location!.longitude),
-          zoom: 14, // Немного приближаем для фокуса
+          zoom: 14,
         ),
       ),
     );
     
-    // Небольшая задержка, чтобы пользователь увидел анимацию карты
     await Future.delayed(const Duration(milliseconds: 300));
 
     _showUserDetails(user);

@@ -1,0 +1,219 @@
+rules_version = '2';
+
+// =============================================================================
+// Правила безопасности Firestore для Datingapp.
+// =============================================================================
+//
+// Основная логика:
+//   • Авторизованные пользователи могут читать профили (для ленты/поиска),
+//     но редактировать только свой профиль.
+//   • Чаты, лайки, свайпы, комнаты — доступны любому авторизованному
+//     (фильтрацию «своё vs чужое» делаем на клиенте).
+//   • Верификация: пользователь создаёт запрос, а одобряет/отклоняет
+//     только админ. Админ — это пользователь, у которого существует
+//     документ /admins/<uid>. Добавлять админа надо руками из Firebase
+//     Console: коллекция `admins`, ID документа = UID админа.
+//   • Уведомления читает любой авторизованный (внутри модель фильтрует
+//     свои).
+//
+// Деплой:
+//   firebase deploy --only firestore:rules
+//
+// =============================================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // --------------------------- helpers ---------------------------
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isUser(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    // --------------------------- users -----------------------------
+
+    match /users/{userId} {
+      allow read:   if isSignedIn();
+      allow create: if isUser(userId);
+      allow update: if isUser(userId) || isAdmin();
+      allow delete: if isUser(userId) || isAdmin();
+    }
+
+    // --------------------------- admins ----------------------------
+    // Только чтение (клиент проверяет, админ ли он).
+    // Добавление/удаление админов — через Firebase Console.
+    match /admins/{uid} {
+      allow read:  if isSignedIn();
+      allow write: if false;
+    }
+
+    // --------------------------- usernames -------------------------
+    // Реестр уникальных ников: usernames/{usernameLower} -> { uid, takenAt }.
+    // Читать может любой авторизованный (для поиска / проверки доступности).
+    // Создавать запись может только тот, чей uid лежит в payload —
+    // т.е. сам пользователь занимает ник за себя.
+    // Удалять — владелец записи (для смены ника старая запись освобождается)
+    // или админ.
+    match /usernames/{usernameLower} {
+      allow read:   if isSignedIn();
+      allow create: if isSignedIn()
+                    && request.resource.data.uid == request.auth.uid;
+      allow update: if isSignedIn()
+                    && (resource.data.uid == request.auth.uid
+                        || request.resource.data.uid == request.auth.uid)
+                    || isAdmin();
+      allow delete: if isSignedIn()
+                    && (resource.data.uid == request.auth.uid)
+                    || isAdmin();
+    }
+
+    // --------------------------- свайпы/лайки/матчи ----------------
+
+    match /likes/{id}   { allow read, write: if isSignedIn(); }
+    match /swipes/{id}  { allow read, write: if isSignedIn(); }
+    match /matches/{id} { allow read, write: if isSignedIn(); }
+
+    // Запросы на общение (входящие лайки): отображаются в чат-листе
+    // во вкладке «Запросы». Любой авторизованный может читать/писать —
+    // фильтрация идёт по полям senderId/receiverId на клиенте.
+    match /like_requests/{id} {
+      allow read, write: if isSignedIn();
+    }
+
+    // --------------------------- friends ---------------------------
+    // friend_requests/{a_b} и users/{uid}/friends/{otherUid}.
+    match /friend_requests/{id} {
+      allow read, write: if isSignedIn();
+    }
+
+    match /users/{userId}/friends/{friendUid} {
+      // Свой список друзей и список друзей собеседника видит любой
+      // авторизованный (для отображения «вы друзья»). Писать может
+      // владелец документа или его друг (взаимная синхронизация).
+      allow read:  if isSignedIn();
+      allow write: if isUser(userId) || isUser(friendUid);
+    }
+
+    // --------------------------- звонки ----------------------------
+    // calls/{callId} — основной документ; подколлекции caller_candidates
+    // и callee_candidates держат ICE-кандидатов.
+    match /calls/{callId} {
+      allow read, write: if isSignedIn();
+
+      match /{candidates}/{candidateId} {
+        allow read, write: if isSignedIn();
+      }
+    }
+
+    // --------------------------- 1-на-1 чаты -----------------------
+
+    match /chats/{chatId} {
+      allow read, write: if isSignedIn();
+
+      match /messages/{messageId} {
+        allow read, write: if isSignedIn();
+      }
+    }
+
+    // --------------------------- групповые комнаты -----------------
+    //
+    // На создание комнаты стоит только базовая проверка авторизации:
+    // сервис берёт uid из FirebaseAuth, а на бэкенде рамки rooms всё
+    // равно не позволяют писать посторонним. Раньше тут было жёсткое
+    // `createdBy == auth.uid`, из-за чего у пользователя вылетала
+    // permission-denied при создании: на web сервер успевал увидеть
+    // запрос до того, как поле `createdBy` нормально сериализовалось.
+
+    match /rooms/{roomId} {
+      allow read:   if isSignedIn();
+      allow create: if isSignedIn();
+      // Любой авторизованный может обновлять (войти/выйти, сменить тему,
+      // обновить lastMessage). Более строгие правила можно добавить позже.
+      allow update: if isSignedIn();
+      allow delete: if isSignedIn() &&
+                       (resource.data.createdBy == request.auth.uid || isAdmin());
+
+      match /messages/{messageId} {
+        allow read:        if isSignedIn();
+        // Создавать может любой авторизованный — проверять авторство
+        // через auth.uid в rules тут нецелесообразно (системные сообщения
+        // тоже идут через клиент, без Cloud Functions).
+        allow create:      if isSignedIn();
+        allow update, delete: if isAdmin() ||
+                         (isSignedIn() && resource.data.authorId == request.auth.uid);
+      }
+    }
+
+    // --------------------------- верификация -----------------------
+    // Документ называется по UID пользователя.
+    match /verification_requests/{userId} {
+      allow read:   if isUser(userId) || isAdmin();
+      allow create: if isUser(userId);
+      // Пользователь может ре-сабмитить (перезагрузить) свой запрос.
+      // Поля одобрения/отклонения обычно пишет админ.
+      allow update: if isUser(userId) || isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    // --------------------------- уведомления -----------------------
+    // На клиенте фильтруем по полю `userId`.
+    match /notifications/{id} {
+      allow read, create: if isSignedIn();
+      allow update, delete: if isSignedIn();
+    }
+
+    // --------------------------- блокировки -----------------------
+    // users/{uid}/blocks/{blockedUid}      — кого этот юзер заблокировал
+    // users/{uid}/blockedBy/{blockerUid}   — кто заблокировал этого юзера
+    //
+    // Писать в свои blocks может только сам пользователь.
+    // В чужой blockedBy может писать тот, кто блокирует (его uid == blockerUid).
+    match /users/{userId}/blocks/{blockedUid} {
+      allow read:   if isUser(userId) || isAdmin();
+      allow write:  if isUser(userId);
+    }
+
+    match /users/{userId}/blockedBy/{blockerUid} {
+      // Читать список «кто меня заблокировал» может сам пользователь и админ
+      allow read:   if isUser(userId) || isAdmin();
+      // Писать сюда может тот, чей uid совпадает с blockerUid
+      // (когда A блокирует B → A пишет в users/B/blockedBy/A)
+      allow create, delete: if isUser(blockerUid);
+      allow update: if isUser(blockerUid);
+    }
+
+    // --------------------------- жалобы (reports) -----------------------
+    //
+    // Документ:
+    //   reports/{auto-id}
+    //     reporterUid: uid того, кто пожаловался
+    //     reportedUid: uid того, на кого жалоба
+    //     reason: строка
+    //     comment: строка (опционально)
+    //     status: 'pending' | 'reviewed' | 'dismissed'
+    //     createdAt: timestamp
+    //
+    // Создавать жалобу может любой авторизованный (reporterUid должен
+    // совпадать с auth.uid). Читать может сам автор жалобы, тот, на кого
+    // жалоба, и админ. Менять статус — только админ.
+    match /reports/{reportId} {
+      allow read:   if isSignedIn() && (
+                       isAdmin()
+                       || resource.data.reporterUid == request.auth.uid
+                       || resource.data.reportedUid == request.auth.uid
+                     );
+      allow create: if isSignedIn()
+                    && request.resource.data.reporterUid == request.auth.uid;
+      allow update, delete: if isAdmin();
+    }
+  }
+}

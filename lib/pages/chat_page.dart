@@ -1,476 +1,1212 @@
-// lib/pages/chat_page.dart
 
-import 'package:dating_app/constants/colors.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dating_app/models/chat_model.dart';
+import 'package:dating_app/pages/call_page.dart';
+import 'package:dating_app/services/call_service.dart';
 import 'package:dating_app/services/firestore_service.dart';
+import 'package:dating_app/services/moderation_service.dart';
+import 'package:dating_app/services/chat_photo_service.dart';
+import 'package:dating_app/services/voice_message_service.dart';
+import 'package:dating_app/theme/app_colors.dart';
+import 'package:dating_app/utils/storage_error.dart';
+import 'package:dating_app/theme/room_themes.dart';
+import 'package:dating_app/services/video_note_service.dart';
+import 'package:dating_app/widgets/report_user_sheet.dart';
+import 'package:dating_app/widgets/sticker_picker_sheet.dart';
+import 'package:dating_app/widgets/video_note_bubble.dart';
+import 'package:dating_app/widgets/video_note_recorder.dart';
+import 'package:dating_app/widgets/voice_player_bubble.dart';
+import 'package:dating_app/widgets/voice_recorder_button.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 class ChatPage extends StatefulWidget {
-  final String chatId;
-  final String otherUserId;
-  final String otherUserName;
-  final String otherUserAvatar;
-
   const ChatPage({
-    Key? key,
+    super.key,
     required this.chatId,
     required this.otherUserId,
     required this.otherUserName,
     required this.otherUserAvatar,
-  }) : super(key: key);
+  });
+
+  final String chatId;
+  final String otherUserId;
+  final String otherUserName;
+  final String otherUserAvatar;
 
   @override
   State<ChatPage> createState() => _ChatPageState();
 }
 
 class _ChatPageState extends State<ChatPage> {
-  final FirestoreService _firestoreService = FirestoreService();
-  final TextEditingController _messageController = TextEditingController();
-  final ScrollController _scrollController = ScrollController();
-  final String currentUserId = FirebaseAuth.instance.currentUser!.uid;
+  final _firestoreService = FirestoreService();
+  final _voiceService = VoiceMessageService();
+  final _callService = CallService();
+  final _moderationService = ModerationService();
+  final _messageController = TextEditingController();
+  final _scrollController = ScrollController();
+  final _currentUserId = FirebaseAuth.instance.currentUser!.uid;
+  bool _uploadingVoice = false;
+  bool _uploadingVideoNote = false;
+  bool _uploadingPhoto = false;
+  bool _startingCall = false;
+  bool _meVerified = false;
+
+  String _themeId = 'default';
 
   @override
   void initState() {
     super.initState();
-    _firestoreService.markMessagesAsRead(widget.chatId, currentUserId);
+    _firestoreService.markMessagesAsRead(widget.chatId, _currentUserId);
+    _loadMyTheme();
+    _loadMyVerification();
+  }
+
+  Future<void> _loadMyVerification() async {
+    try {
+      final me = await _firestoreService.getUserProfile(_currentUserId);
+      if (!mounted) return;
+      setState(() => _meVerified = me?.hasVerificationBadge == true);
+    } catch (_) {}
+  }
+
+  Future<void> _loadMyTheme() async {
+    try {
+      final snap = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(_currentUserId)
+          .get();
+      final data = snap.data();
+      if (data == null) return;
+      final map = data['chatThemes'];
+      if (map is Map && map[widget.chatId] is String) {
+        if (mounted) {
+          setState(() => _themeId = map[widget.chatId] as String);
+        }
+      }
+    } catch (_) {
+    }
+  }
+
+  Future<void> _saveMyTheme(String themeId) async {
+    setState(() => _themeId = themeId);
+    try {
+      await FirebaseFirestore.instance
+          .collection('users')
+          .doc(_currentUserId)
+          .set({
+        'chatThemes': {widget.chatId: themeId},
+      }, SetOptions(merge: true));
+    } catch (_) {
+    }
   }
 
   @override
   void dispose() {
     _messageController.dispose();
     _scrollController.dispose();
+    _voiceService.dispose();
+    _callService.dispose();
     super.dispose();
+  }
+
+  Future<void> _startVoiceCall() async {
+    if (_startingCall) return;
+    final status = await Permission.microphone.request();
+    if (!status.isGranted) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Нужен доступ к микрофону, чтобы позвонить.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      return;
+    }
+
+    setState(() => _startingCall = true);
+    try {
+      final me = await _firestoreService.getUserProfile(_currentUserId);
+      final myName = me?.name ?? 'Пользователь';
+      final myAvatar = me?.avatarUrl ?? '';
+
+      final callId = await _callService.startCall(
+        callerId: _currentUserId,
+        callerName: myName,
+        callerAvatar: myAvatar,
+        calleeId: widget.otherUserId,
+        calleeName: widget.otherUserName,
+        calleeAvatar: widget.otherUserAvatar,
+      );
+
+      if (!mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => CallPage(
+            callId: callId,
+            callService: _callService,
+            incoming: false,
+            peerName: widget.otherUserName,
+            peerAvatar: widget.otherUserAvatar,
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Не удалось начать звонок: $e'),
+          backgroundColor: AppColors.error,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _startingCall = false);
+    }
   }
 
   Future<void> _sendMessage() async {
     final text = _messageController.text.trim();
     if (text.isEmpty) return;
-
+    _messageController.clear();
+    setState(() {});
     try {
       await _firestoreService.sendMessage(
         widget.chatId,
-        currentUserId,
+        _currentUserId,
         text,
       );
-      _messageController.clear();
-      
       if (_scrollController.hasClients) {
         _scrollController.animateTo(
           0,
-          duration: const Duration(milliseconds: 300),
+          duration: const Duration(milliseconds: 250),
           curve: Curves.easeOut,
         );
       }
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Ошибка отправки: $e'),
-            backgroundColor: Colors.red,
-          ),
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Не удалось отправить: $e'),
+          backgroundColor: AppColors.error,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  Future<void> _pickAndSendSticker() async {
+    final url = await showStickerPicker(context);
+    if (url == null || !mounted) return;
+    try {
+      await _firestoreService.sendSticker(
+        chatId: widget.chatId,
+        senderId: _currentUserId,
+        stickerUrl: url,
+      );
+      if (_scrollController.hasClients) {
+        _scrollController.animateTo(
+          0,
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOut,
         );
       }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Не удалось отправить стикер: $e'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  Future<void> _sendVoice(String filePath, Duration duration) async {
+    if (_uploadingVoice) return;
+    setState(() => _uploadingVoice = true);
+    try {
+      final uploaded = await _voiceService.upload(
+        localPath: filePath,
+        duration: duration,
+        chatId: widget.chatId,
+      );
+      await _firestoreService.sendVoiceMessage(
+        chatId: widget.chatId,
+        senderId: _currentUserId,
+        voiceUrl: uploaded.url,
+        durationMs: uploaded.duration.inMilliseconds,
+      );
+      if (_scrollController.hasClients) {
+        _scrollController.animateTo(
+          0,
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOut,
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(formatStorageError(e, kind: 'голосовое')),
+          backgroundColor: AppColors.error,
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 6),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _uploadingVoice = false);
+    }
+  }
+
+  Future<void> _recordAndSendVideoNote() async {
+    if (_uploadingVideoNote) return;
+    if (!_meVerified) {
+      _showVerifiedRequired('видео-кружки');
+      return;
+    }
+    final result = await openVideoNoteRecorder(context);
+    if (result == null || !mounted) return;
+    setState(() => _uploadingVideoNote = true);
+    try {
+      final uploader = VideoNoteService();
+      final uploaded = await uploader.upload(
+        localPath: result.filePath,
+        duration: result.duration,
+        chatId: widget.chatId,
+        xfile: result.xfile,
+      );
+      await _firestoreService.sendVideoNote(
+        chatId: widget.chatId,
+        senderId: _currentUserId,
+        videoUrl: uploaded.url,
+        durationMs: uploaded.duration.inMilliseconds,
+      );
+      if (_scrollController.hasClients) {
+        _scrollController.animateTo(
+          0,
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOut,
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(formatStorageError(e, kind: 'видео')),
+          backgroundColor: AppColors.error,
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 6),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _uploadingVideoNote = false);
+    }
+  }
+
+  void _showVerifiedRequired(String featureName) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Чтобы отправлять $featureName, нужна верификация. '
+          'Открой профиль → «Верификация».',
+        ),
+        backgroundColor: AppColors.warning,
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 4),
+      ),
+    );
+  }
+
+  Future<void> _pickAndSendPhoto() async {
+    if (_uploadingPhoto) return;
+    if (!_meVerified) {
+      _showVerifiedRequired('фото');
+      return;
+    }
+    final picker = ChatPhotoService();
+    final file = await picker.pickFromGallery();
+    if (file == null || !mounted) return;
+    setState(() => _uploadingPhoto = true);
+    try {
+      final uploaded = await picker.upload(
+        file: file,
+        chatId: widget.chatId,
+      );
+      await _firestoreService.sendImageMessage(
+        chatId: widget.chatId,
+        senderId: _currentUserId,
+        imageUrl: uploaded.url,
+      );
+      if (_scrollController.hasClients) {
+        _scrollController.animateTo(
+          0,
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOut,
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(formatStorageError(e, kind: 'фото')),
+          backgroundColor: AppColors.error,
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 6),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _uploadingPhoto = false);
+    }
+  }
+
+  Future<void> _confirmDeleteMessage(String messageId) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('Удалить сообщение?'),
+        content: const Text('Сообщение будет удалено у обоих собеседников.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Отмена'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: TextButton.styleFrom(foregroundColor: AppColors.error),
+            child: const Text('Удалить'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await _firestoreService.deleteMessage(
+        chatId: widget.chatId,
+        messageId: messageId,
+        currentUserId: _currentUserId,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Не удалось удалить: $e')),
+      );
+    }
+  }
+
+  Future<void> _openThemePicker() async {
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (_) {
+        return SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Тема чата',
+                  style: GoogleFonts.poppins(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: Theme.of(context).colorScheme.onSurface,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Выбор виден только тебе — у собеседника своя тема.',
+                  style: GoogleFonts.poppins(
+                    fontSize: 12,
+                    color: Theme.of(context).colorScheme.onSurface.withOpacity(0.65),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: roomThemes.map((t) {
+                    final selected = t.id == _themeId;
+                    return GestureDetector(
+                      onTap: () => Navigator.pop(context, t.id),
+                      child: Container(
+                        width: 84,
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: t.surfaceCard,
+                          border: Border.all(
+                            color: selected
+                                ? AppColors.brand
+                                : t.border,
+                            width: selected ? 2 : 1,
+                          ),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 28,
+                              height: 28,
+                              decoration: BoxDecoration(
+                                color: t.swatch,
+                                shape: BoxShape.circle,
+                                border: Border.all(color: t.border),
+                              ),
+                              child: Center(
+                                child: Text(
+                                  t.emoji,
+                                  style: const TextStyle(fontSize: 14),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              t.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.center,
+                              style: GoogleFonts.poppins(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w500,
+                                color: t.textColor,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    if (picked != null && picked != _themeId) {
+      await _saveMyTheme(picked);
+    }
+  }
+
+  Future<void> _blockFromChat() async {
+    final myUid = FirebaseAuth.instance.currentUser?.uid;
+    if (myUid == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('Заблокировать пользователя?'),
+        content: Text(
+          '${widget.otherUserName} больше не сможет '
+          'видеть вашу анкету. Вы тоже не будете видеть его в ленте, '
+          'поиске и чатах.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Отмена'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Theme.of(context).colorScheme.error,
+            ),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Заблокировать'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await _moderationService.blockUser(
+        myUid: myUid,
+        otherUid: widget.otherUserId,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Пользователь заблокирован'),
+      ));
+      Navigator.of(context).pop();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('Не удалось заблокировать: $e'),
+      ));
+    }
+  }
+
+  Future<void> _reportFromChat() async {
+    final myUid = FirebaseAuth.instance.currentUser?.uid;
+    if (myUid == null) return;
+    final pick = await showModalBottomSheet<ReportPick>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (_) => const ReportUserSheet(),
+    );
+    if (pick == null || !mounted) return;
+    try {
+      await _moderationService.reportUser(
+        reporterUid: myUid,
+        reportedUid: widget.otherUserId,
+        reason: pick.reason,
+        comment: pick.comment,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Жалоба отправлена. Спасибо!'),
+      ));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('Не удалось отправить жалобу: $e'),
+      ));
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = roomThemeById(_themeId);
     return Scaffold(
-      backgroundColor: ColorConstants.lightGrey,
-      appBar: AppBar(
-        backgroundColor: Colors.white,
-        elevation: 0,
-        leading: IconButton(
-          icon: Icon(Icons.arrow_back, color: ColorConstants.secondary),
-          onPressed: () => Navigator.pop(context),
-        ),
-        title: Row(
-          children: [
-            Container(
-              width: 40,
-              height: 40,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(
-                  color: ColorConstants.favorite,
-                  width: 2,
-                ),
-              ),
-              child: ClipOval(
-                child: widget.otherUserAvatar.isNotEmpty
-                    ? Image.network(
-                        widget.otherUserAvatar,
-                        fit: BoxFit.cover,
-                        errorBuilder: (context, error, stackTrace) =>
-                            _buildDefaultAvatar(),
-                      )
-                    : _buildDefaultAvatar(),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    widget.otherUserName,
-                    style: GoogleFonts.poppins(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                      color: ColorConstants.secondary,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          IconButton(
-            icon: Icon(Icons.more_vert, color: ColorConstants.secondary),
-            onPressed: () {
-            },
-          ),
-        ],
-      ),
+      backgroundColor: theme.background,
+      appBar: _buildAppBar(theme),
       body: Column(
         children: [
-          Expanded(
-            child: StreamBuilder<List<MessageModel>>(
-              stream: _firestoreService.getMessagesStream(widget.chatId),
-              builder: (context, snapshot) {
-                if (snapshot.connectionState == ConnectionState.waiting) {
-                  return Center(
-                    child: CircularProgressIndicator(
-                      color: ColorConstants.favorite,
-                    ),
-                  );
-                }
-                if (snapshot.hasError) {
-                  return Center(
-                    child: Text(
-                      'Ошибка загрузки сообщений',
-                      style: GoogleFonts.poppins(color: Colors.grey[600]),
-                    ),
-                  );
-                }
-                if (!snapshot.hasData || snapshot.data!.isEmpty) {
-                  return Center(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          Icons.chat_bubble_outline,
-                          size: 64,
-                          color: Colors.grey[300],
-                        ),
-                        const SizedBox(height: 16),
-                        Text(
-                          'Начните общение!',
-                          style: GoogleFonts.poppins(
-                            fontSize: 18,
-                            color: Colors.grey[600],
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          'Отправьте первое сообщение',
-                          style: GoogleFonts.poppins(
-                            fontSize: 14,
-                            color: Colors.grey[500],
-                          ),
-                        ),
-                      ],
-                    ),
-                  );
-                }
-
-                final messages = snapshot.data!;
-                
-                return ListView.builder(
-                  controller: _scrollController,
-                  reverse: true,
-                  padding: const EdgeInsets.all(16),
-                  itemCount: messages.length,
-                  itemBuilder: (context, index) {
-                    final message = messages[index];
-                    final isMe = message.senderId == currentUserId;
-                    
-                    final showDateSeparator = _shouldShowDateSeparator(
-                      messages,
-                      index,
-                    );
-
-                    return Column(
-                      children: [
-                        if (showDateSeparator)
-                          _buildDateSeparator(message.timestamp.toDate()),
-                        _buildMessageBubble(message, isMe),
-                      ],
-                    );
-                  },
-                );
-              },
-            ),
-          ),
-          _buildMessageInput(),
+          Expanded(child: _buildMessagesList(theme)),
+          _buildComposer(theme),
         ],
       ),
     );
   }
 
-  bool _shouldShowDateSeparator(List<MessageModel> messages, int index) {
-    if (index == messages.length - 1) return true;
-    
-    final currentDate = messages[index].timestamp.toDate();
-    final nextDate = messages[index + 1].timestamp.toDate();
-    
-    return currentDate.day != nextDate.day ||
-        currentDate.month != nextDate.month ||
-        currentDate.year != nextDate.year;
+  PreferredSizeWidget _buildAppBar(RoomTheme theme) {
+    return AppBar(
+      backgroundColor: theme.appBarBg,
+      surfaceTintColor: theme.appBarBg,
+      foregroundColor: theme.textColor,
+      elevation: 0,
+      titleSpacing: 0,
+      iconTheme: IconThemeData(color: theme.textColor),
+      leading: IconButton(
+        icon: const Icon(Icons.arrow_back_rounded),
+        onPressed: () => Navigator.pop(context),
+      ),
+      title: Row(
+        children: [
+          _MiniAvatar(
+            url: widget.otherUserAvatar,
+            name: widget.otherUserName,
+            size: 34,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              widget.otherUserName,
+              style: GoogleFonts.poppins(
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+                color: theme.textColor,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        IconButton(
+          tooltip: 'Позвонить',
+          icon: _startingCall
+              ? SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2.2,
+                    valueColor:
+                        AlwaysStoppedAnimation<Color>(theme.textColor),
+                  ),
+                )
+              : const Icon(Icons.call_outlined),
+          onPressed: _startingCall ? null : _startVoiceCall,
+        ),
+        IconButton(
+          tooltip: 'Тема',
+          icon: const Icon(Icons.palette_outlined),
+          onPressed: _openThemePicker,
+        ),
+        PopupMenuButton<String>(
+          tooltip: 'Ещё',
+          icon: const Icon(Icons.more_vert_rounded),
+          onSelected: (v) {
+            switch (v) {
+              case 'report':
+                _reportFromChat();
+                break;
+              case 'block':
+                _blockFromChat();
+                break;
+            }
+          },
+          itemBuilder: (_) => const [
+            PopupMenuItem(
+              value: 'report',
+              child: Row(
+                children: [
+                  Icon(Icons.flag_outlined, size: 20),
+                  SizedBox(width: 10),
+                  Text('Пожаловаться'),
+                ],
+              ),
+            ),
+            PopupMenuItem(
+              value: 'block',
+              child: Row(
+                children: [
+                  Icon(Icons.block_rounded, size: 20),
+                  SizedBox(width: 10),
+                  Text('Заблокировать'),
+                ],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(width: 4),
+      ],
+      bottom: PreferredSize(
+        preferredSize: const Size.fromHeight(1),
+        child: Container(height: 1, color: theme.border),
+      ),
+    );
   }
 
-  Widget _buildDateSeparator(DateTime date) {
+  Widget _buildMessagesList(RoomTheme theme) {
+    return StreamBuilder<List<MessageModel>>(
+      stream: _firestoreService.getMessagesStream(widget.chatId),
+      builder: (context, snap) {
+        if (snap.connectionState == ConnectionState.waiting) {
+          return Center(
+            child: CircularProgressIndicator(color: AppColors.brand),
+          );
+        }
+        if (snap.hasError) {
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text(
+                'Не получилось загрузить сообщения',
+                textAlign: TextAlign.center,
+                style: GoogleFonts.poppins(color: theme.subtleText),
+              ),
+            ),
+          );
+        }
+        final messages = snap.data ?? [];
+        if (messages.isEmpty) return _buildEmptyState(theme);
+
+        return ListView.builder(
+          controller: _scrollController,
+          reverse: true,
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+          itemCount: messages.length,
+          itemBuilder: (context, i) {
+            final m = messages[i];
+            final isMe = m.senderId == _currentUserId;
+            final prev = i + 1 < messages.length ? messages[i + 1] : null;
+            final next = i - 1 >= 0 ? messages[i - 1] : null;
+
+            final showDate = _shouldShowDate(m, prev);
+            final groupWithPrev = prev != null &&
+                prev.senderId == m.senderId &&
+                m.timestamp
+                        .toDate()
+                        .difference(prev.timestamp.toDate())
+                        .inMinutes
+                        .abs() <
+                    3;
+            final groupWithNext = next != null &&
+                next.senderId == m.senderId &&
+                next.timestamp
+                        .toDate()
+                        .difference(m.timestamp.toDate())
+                        .inMinutes
+                        .abs() <
+                    3;
+
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (showDate) _buildDateDivider(m.timestamp.toDate(), theme),
+                _MessageBubble(
+                  message: m,
+                  isMe: isMe,
+                  theme: theme,
+                  groupTop: groupWithPrev,
+                  groupBottom: groupWithNext,
+                  onLongPress: (isMe && !m.deleted)
+                      ? () => _confirmDeleteMessage(m.id)
+                      : null,
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildEmptyState(RoomTheme theme) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 64,
+              height: 64,
+              decoration: BoxDecoration(
+                color: theme.mineBubble,
+                shape: BoxShape.circle,
+                border: Border.all(color: theme.border),
+              ),
+              child: const Icon(
+                Icons.waving_hand_rounded,
+                color: Colors.white,
+                size: 30,
+              ),
+            ),
+            const SizedBox(height: 14),
+            Text(
+              'Поздоровайся первым',
+              style: GoogleFonts.poppins(
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+                color: theme.textColor,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Одно короткое сообщение — и разговор начнётся.',
+              textAlign: TextAlign.center,
+              style: GoogleFonts.poppins(
+                fontSize: 12.5,
+                color: theme.subtleText,
+                height: 1.4,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDateDivider(DateTime date, RoomTheme theme) {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     final yesterday = today.subtract(const Duration(days: 1));
-    final messageDate = DateTime(date.year, date.month, date.day);
-
-    String dateText;
-    if (messageDate == today) {
-      dateText = 'Сегодня';
-    } else if (messageDate == yesterday) {
-      dateText = 'Вчера';
-    } else {
-      dateText = DateFormat('d MMMM yyyy', 'ru').format(date);
-    }
-
+    final d = DateTime(date.year, date.month, date.day);
+    final label = d == today
+        ? 'Сегодня'
+        : d == yesterday
+            ? 'Вчера'
+            : DateFormat('d MMMM', 'ru').format(date);
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 16),
+      padding: const EdgeInsets.symmetric(vertical: 10),
       child: Row(
         children: [
-          Expanded(child: Divider(color: Colors.grey[300])),
+          Expanded(child: Container(height: 1, color: theme.border)),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            padding: const EdgeInsets.symmetric(horizontal: 10),
             child: Text(
-              dateText,
+              label,
               style: GoogleFonts.poppins(
-                fontSize: 12,
-                color: Colors.grey[600],
+                fontSize: 11,
+                color: theme.subtleText,
                 fontWeight: FontWeight.w500,
               ),
             ),
           ),
-          Expanded(child: Divider(color: Colors.grey[300])),
+          Expanded(child: Container(height: 1, color: theme.border)),
         ],
       ),
     );
   }
 
-  Widget _buildMessageBubble(MessageModel message, bool isMe) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Row(
-        mainAxisAlignment:
-            isMe ? MainAxisAlignment.end : MainAxisAlignment.start,
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          if (!isMe) ...[
-            Container(
-              width: 32,
-              height: 32,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(
-                  color: ColorConstants.favorite,
-                  width: 1.5,
+  bool _shouldShowDate(MessageModel current, MessageModel? prev) {
+    if (prev == null) return true;
+    final a = current.timestamp.toDate();
+    final b = prev.timestamp.toDate();
+    return a.year != b.year || a.month != b.month || a.day != b.day;
+  }
+
+  Widget _buildComposer(RoomTheme theme) {
+    final hasText = _messageController.text.trim().isNotEmpty;
+    return SafeArea(
+      top: false,
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+        decoration: BoxDecoration(
+          color: theme.composerBg,
+          border: Border(top: BorderSide(color: theme.border, width: 0.5)),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            IconButton(
+              tooltip: 'Стикеры',
+              onPressed: _pickAndSendSticker,
+              icon: Icon(Icons.emoji_emotions_outlined,
+                  color: theme.subtleText),
+            ),
+            IconButton(
+              tooltip: 'Фото',
+              onPressed: _uploadingPhoto ? null : _pickAndSendPhoto,
+              icon: _uploadingPhoto
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2.2),
+                    )
+                  : Icon(Icons.photo_outlined, color: theme.subtleText),
+            ),
+            IconButton(
+              tooltip: 'Видео-кружок',
+              onPressed: _uploadingVideoNote ? null : _recordAndSendVideoNote,
+              icon: _uploadingVideoNote
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2.2),
+                    )
+                  : Icon(Icons.videocam_rounded, color: theme.subtleText),
+            ),
+            Expanded(
+              child: TextField(
+                controller: _messageController,
+                onChanged: (_) => setState(() {}),
+                maxLines: 5,
+                minLines: 1,
+                textAlignVertical: TextAlignVertical.center,
+                textCapitalization: TextCapitalization.sentences,
+                style: GoogleFonts.poppins(
+                  fontSize: 14.5,
+                  color: theme.textColor,
                 ),
-              ),
-              child: ClipOval(
-                child: widget.otherUserAvatar.isNotEmpty
-                    ? Image.network(
-                        widget.otherUserAvatar,
-                        fit: BoxFit.cover,
-                        errorBuilder: (context, error, stackTrace) =>
-                            _buildSmallDefaultAvatar(),
-                      )
-                    : _buildSmallDefaultAvatar(),
+                cursorColor: AppColors.brand,
+                decoration: InputDecoration(
+                  isDense: true,
+                  filled: true,
+                  fillColor: theme.surfaceCard,
+                  hintText: 'Сообщение…',
+                  hintStyle: GoogleFonts.poppins(
+                    fontSize: 14.5,
+                    color: theme.subtleText,
+                  ),
+                  contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 14, vertical: 10),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(22),
+                    borderSide: BorderSide(color: theme.border),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(22),
+                    borderSide: BorderSide(color: theme.border),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(22),
+                    borderSide:
+                        BorderSide(color: AppColors.brand, width: 1.2),
+                  ),
+                ),
+                onSubmitted: (_) => _sendMessage(),
               ),
             ),
             const SizedBox(width: 8),
-          ],
-          Flexible(
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              decoration: BoxDecoration(
-                gradient: isMe
-                    ? LinearGradient(
-                        colors: [
-                          ColorConstants.favorite,
-                          ColorConstants.favorite.withOpacity(0.8),
-                        ],
-                      )
-                    : null,
-                color: isMe ? null : Colors.white,
-                borderRadius: BorderRadius.only(
-                  topLeft: const Radius.circular(20),
-                  topRight: const Radius.circular(20),
-                  bottomLeft: Radius.circular(isMe ? 20 : 4),
-                  bottomRight: Radius.circular(isMe ? 4 : 20),
+            if (_uploadingVoice)
+              const SizedBox(
+                width: 40,
+                height: 40,
+                child: Padding(
+                  padding: EdgeInsets.all(10),
+                  child: CircularProgressIndicator(strokeWidth: 2.4),
                 ),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(0.05),
-                    blurRadius: 5,
-                    offset: const Offset(0, 2),
+              )
+            else if (hasText)
+              Material(
+                color: AppColors.brand,
+                shape: const CircleBorder(),
+                child: InkWell(
+                  customBorder: const CircleBorder(),
+                  onTap: _sendMessage,
+                  child: const SizedBox(
+                    width: 40,
+                    height: 40,
+                    child: Icon(Icons.send_rounded,
+                        size: 20, color: Colors.white),
                   ),
-                ],
+                ),
+              )
+            else
+              VoiceRecorderButton(
+                color: AppColors.brand,
+                onRecorded: _sendVoice,
+                onPermissionDenied: () {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text(
+                          'Нужен доступ к микрофону — разрешите в настройках.'),
+                      behavior: SnackBarBehavior.floating,
+                    ),
+                  );
+                },
+                onError: (e) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('Ошибка записи: $e'),
+                      behavior: SnackBarBehavior.floating,
+                    ),
+                  );
+                },
               ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    message.text,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MessageBubble extends StatelessWidget {
+  const _MessageBubble({
+    required this.message,
+    required this.isMe,
+    required this.theme,
+    required this.groupTop,
+    required this.groupBottom,
+    this.onLongPress,
+  });
+
+  final MessageModel message;
+  final bool isMe;
+  final RoomTheme theme;
+  final bool groupTop;
+  final bool groupBottom;
+  final VoidCallback? onLongPress;
+
+  @override
+  Widget build(BuildContext context) {
+    final topRadius = groupTop
+        ? Radius.circular(isMe ? 18 : 6)
+        : const Radius.circular(18);
+    final bottomRadius = groupBottom
+        ? Radius.circular(isMe ? 6 : 18)
+        : const Radius.circular(18);
+    final radius = BorderRadius.only(
+      topLeft: isMe ? const Radius.circular(18) : topRadius,
+      topRight: isMe ? topRadius : const Radius.circular(18),
+      bottomLeft: isMe ? const Radius.circular(18) : bottomRadius,
+      bottomRight: isMe ? bottomRadius : const Radius.circular(18),
+    );
+
+    final bubbleColor = isMe ? theme.mineBubble : theme.otherBubble;
+    final textColor = isMe
+        ? (theme.isDark ? Colors.white : Colors.black87)
+        : theme.textColor;
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: groupBottom ? 2 : 8),
+      child: Align(
+        alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxWidth: MediaQuery.of(context).size.width * 0.75,
+          ),
+          child: GestureDetector(
+            onLongPress: onLongPress,
+            child: Column(
+            crossAxisAlignment:
+                isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (message.deleted)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: bubbleColor.withOpacity(0.6),
+                    borderRadius: radius,
+                    border: Border.all(color: theme.border),
+                  ),
+                  child: Text(
+                    'Сообщение удалено',
                     style: GoogleFonts.poppins(
-                      fontSize: 15,
-                      color: isMe ? Colors.white : ColorConstants.secondary,
-                      height: 1.4,
+                      fontSize: 13,
+                      fontStyle: FontStyle.italic,
+                      color: theme.subtleText,
                     ),
                   ),
-                  const SizedBox(height: 4),
-                  Row(
+                )
+              else if (message.isSticker)
+                SizedBox(
+                  width: 128,
+                  height: 128,
+                  child: Image.network(
+                    message.stickerUrl!,
+                    fit: BoxFit.contain,
+                    errorBuilder: (_, __, ___) => const Icon(
+                      Icons.broken_image_outlined,
+                      size: 40,
+                      color: Colors.grey,
+                    ),
+                  ),
+                )
+              else if (message.isVideoNote)
+                VideoNoteBubble(
+                  url: message.videoNoteUrl!,
+                  thumbUrl: message.videoNoteThumbUrl,
+                  durationMs: message.videoNoteDurationMs,
+                  isMine: isMe,
+                )
+              else if (message.isImage)
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: Image.network(
+                    message.imageUrl!,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => Container(
+                      width: 200,
+                      height: 200,
+                      color: theme.otherBubble,
+                      child: const Icon(Icons.broken_image_outlined,
+                          size: 40, color: Colors.grey),
+                    ),
+                    loadingBuilder: (ctx, child, p) => p == null
+                        ? child
+                        : Container(
+                            width: 200,
+                            height: 200,
+                            color: theme.otherBubble,
+                            alignment: Alignment.center,
+                            child: const CircularProgressIndicator(
+                                strokeWidth: 2),
+                          ),
+                  ),
+                )
+              else
+                Container(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: message.isVoice ? 10 : 14,
+                    vertical: message.isVoice ? 8 : 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: bubbleColor,
+                    borderRadius: radius,
+                    border: Border.all(color: theme.border),
+                  ),
+                  child: message.isVoice
+                      ? VoicePlayerBubble(
+                          url: message.voiceUrl!,
+                          durationMs: message.voiceDurationMs ?? 0,
+                          foreground: textColor,
+                          accent: AppColors.brand,
+                        )
+                      : Text(
+                          message.text,
+                          softWrap: true,
+                          style: GoogleFonts.poppins(
+                            fontSize: 14.5,
+                            height: 1.4,
+                            color: textColor,
+                          ),
+                        ),
+                ),
+              if (!groupBottom)
+                Padding(
+                  padding: const EdgeInsets.only(top: 3, left: 4, right: 4),
+                  child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
                         DateFormat('HH:mm').format(message.timestamp.toDate()),
                         style: GoogleFonts.poppins(
-                          fontSize: 11,
-                          color: isMe
-                              ? Colors.white.withOpacity(0.8)
-                              : Colors.grey[500],
+                          fontSize: 10.5,
+                          color: theme.subtleText,
                         ),
                       ),
                       if (isMe) ...[
                         const SizedBox(width: 4),
                         Icon(
-                          message.isRead ? Icons.done_all : Icons.done,
-                          size: 14,
+                          message.isRead
+                              ? Icons.done_all_rounded
+                              : Icons.done_rounded,
+                          size: 13,
                           color: message.isRead
-                              ? Colors.blue[200]
-                              : Colors.white.withOpacity(0.8),
+                              ? AppColors.info
+                              : theme.subtleText,
                         ),
                       ],
                     ],
                   ),
-                ],
-              ),
-            ),
+                ),
+            ],
           ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildMessageInput() {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withOpacity(0.05),
-            blurRadius: 10,
-            offset: const Offset(0, -2),
           ),
-        ],
-      ),
-      child: SafeArea(
-        child: Row(
-          children: [
-            Expanded(
-              child: Container(
-                decoration: BoxDecoration(
-                  color: ColorConstants.lightGrey,
-                  borderRadius: BorderRadius.circular(24),
-                ),
-                child: TextField(
-                  controller: _messageController,
-                  maxLines: null,
-                  textCapitalization: TextCapitalization.sentences,
-                  style: GoogleFonts.poppins(fontSize: 15),
-                  decoration: InputDecoration(
-                    hintText: 'Сообщение...',
-                    hintStyle: GoogleFonts.poppins(
-                      color: Colors.grey[500],
-                    ),
-                    border: InputBorder.none,
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 20,
-                      vertical: 12,
-                    ),
-                  ),
-                  onSubmitted: (_) => _sendMessage(),
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            GestureDetector(
-              onTap: _sendMessage,
-              child: Container(
-                width: 48,
-                height: 48,
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [
-                      ColorConstants.favorite,
-                      ColorConstants.favorite.withOpacity(0.8),
-                    ],
-                  ),
-                  shape: BoxShape.circle,
-                  boxShadow: [
-                    BoxShadow(
-                      color: ColorConstants.favorite.withOpacity(0.3),
-                      blurRadius: 8,
-                      offset: const Offset(0, 4),
-                    ),
-                  ],
-                ),
-                child: const Icon(
-                  Icons.send_rounded,
-                  color: Colors.white,
-                  size: 22,
-                ),
-              ),
-            ),
-          ],
         ),
       ),
     );
   }
+}
 
-  Widget _buildDefaultAvatar() {
-    return Container(
-      color: Colors.grey[300],
-      child: Icon(
-        Icons.person,
-        size: 24,
-        color: Colors.grey[600],
+class _MiniAvatar extends StatelessWidget {
+  const _MiniAvatar({
+    required this.url,
+    required this.name,
+    this.size = 28,
+  });
+  final String url;
+  final String name;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: size,
+      height: size,
+      child: ClipOval(
+        child: url.isEmpty
+            ? _fallback()
+            : Image.network(
+                url,
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) => _fallback(),
+              ),
       ),
     );
   }
 
-  Widget _buildSmallDefaultAvatar() {
+  Widget _fallback() {
+    final letter =
+        (name.trim().isEmpty ? '?' : name.trim()[0]).toUpperCase();
     return Container(
-      color: Colors.grey[300],
-      child: Icon(
-        Icons.person,
-        size: 18,
-        color: Colors.grey[600],
+      color: AppColors.surfaceAlt,
+      alignment: Alignment.center,
+      child: Text(
+        letter,
+        style: GoogleFonts.poppins(
+          fontSize: size * 0.42,
+          fontWeight: FontWeight.w600,
+          color: AppColors.textSecondary,
+        ),
       ),
     );
   }

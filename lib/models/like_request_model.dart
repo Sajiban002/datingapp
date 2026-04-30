@@ -1,4 +1,3 @@
-// lib/models/like_request_model.dart
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 
@@ -8,7 +7,6 @@ class LikeRequestModel {
   final String receiverId;
   final Timestamp timestamp;
 
-  // Дополнительные поля для удобного отображения в UI
   final String senderName;
   final String senderAvatarUrl;
 

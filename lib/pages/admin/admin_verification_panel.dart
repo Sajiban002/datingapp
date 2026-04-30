@@ -1,38 +1,29 @@
-// lib/pages/admin/admin_verification_panel.dart
-// ВАЖНО: Добавьте проверку прав администратора перед использованием!
 
-import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:dating_app/constants/colors.dart';
-import 'package:dating_app/models/user_model.dart';
+import 'package:dating_app/services/verification_service.dart';
+import 'package:dating_app/theme/app_colors.dart';
+import 'package:dating_app/utils/app_logger.dart';
+import 'package:flutter/material.dart';
 
 class AdminVerificationPanel extends StatefulWidget {
   const AdminVerificationPanel({super.key});
 
   @override
-  State<AdminVerificationPanel> createState() => _AdminVerificationPanelState();
+  State<AdminVerificationPanel> createState() =>
+      _AdminVerificationPanelState();
 }
 
 class _AdminVerificationPanelState extends State<AdminVerificationPanel> {
+  final _service = VerificationService();
   String _selectedFilter = 'pending';
+
+  static const String _tag = 'AdminVerificationPanel';
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.grey[100],
-      appBar: AppBar(
-        title: const Text('Панель верификации'),
-        backgroundColor: hexToColor('#FF0D45'),
-        elevation: 0,
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            onPressed: () => setState(() {}),
-          ),
-        ],
-      ),
-      body: Column(
+    return Container(
+      color: AppColors.background,
+      child: Column(
         children: [
           _buildFilterChips(),
           Expanded(child: _buildVerificationList()),
@@ -43,46 +34,54 @@ class _AdminVerificationPanelState extends State<AdminVerificationPanel> {
 
   Widget _buildFilterChips() {
     return Container(
-      padding: const EdgeInsets.all(16),
-      color: Colors.white,
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      color: AppColors.surface,
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         child: Row(
           children: [
-            _buildFilterChip('Ожидают', 'pending', Colors.orange),
+            _filterChip('Ожидают', 'pending'),
             const SizedBox(width: 8),
-            _buildFilterChip('Одобрено', 'approved', Colors.green),
+            _filterChip('Одобрено', 'approved'),
             const SizedBox(width: 8),
-            _buildFilterChip('Отклонено', 'rejected', Colors.red),
+            _filterChip('Отклонено', 'rejected'),
             const SizedBox(width: 8),
-            _buildFilterChip('Все', 'all', Colors.blue),
+            _filterChip('Все', 'all'),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildFilterChip(String label, String value, Color color) {
+  Widget _filterChip(String label, String value) {
     final isSelected = _selectedFilter == value;
-    return FilterChip(
-      label: Text(label),
-      selected: isSelected,
-      onSelected: (selected) {
-        setState(() => _selectedFilter = value);
-      },
-      backgroundColor: Colors.grey[200],
-      selectedColor: color.withOpacity(0.2),
-      checkmarkColor: color,
-      labelStyle: TextStyle(
-        color: isSelected ? color : Colors.black87,
-        fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+    return GestureDetector(
+      onTap: () => setState(() => _selectedFilter = value),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        decoration: BoxDecoration(
+          color: isSelected ? AppColors.textPrimary : AppColors.surface,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: isSelected ? AppColors.textPrimary : AppColors.border,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w500,
+            color: isSelected ? Colors.white : AppColors.textPrimary,
+          ),
+        ),
       ),
     );
   }
 
   Widget _buildVerificationList() {
-    Query<Map<String, dynamic>> query = FirebaseFirestore.instance
-        .collection('verification_requests');
+    Query<Map<String, dynamic>> query =
+        FirebaseFirestore.instance.collection('verification_requests');
 
     if (_selectedFilter != 'all') {
       query = query.where('status', isEqualTo: _selectedFilter);
@@ -94,11 +93,18 @@ class _AdminVerificationPanelState extends State<AdminVerificationPanel> {
       stream: query.snapshots(),
       builder: (context, snapshot) {
         if (snapshot.hasError) {
-          return Center(child: Text('Ошибка: ${snapshot.error}'));
+          return Center(
+            child: Text(
+              'Ошибка: ${snapshot.error}',
+              style: const TextStyle(color: AppColors.textSecondary),
+            ),
+          );
         }
 
         if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(child: CircularProgressIndicator());
+          return const Center(
+            child: CircularProgressIndicator(color: AppColors.brand),
+          );
         }
 
         final requests = snapshot.data?.docs ?? [];
@@ -108,11 +114,15 @@ class _AdminVerificationPanelState extends State<AdminVerificationPanel> {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(Icons.inbox_outlined, size: 64, color: Colors.grey[400]),
-                const SizedBox(height: 16),
+                const Icon(Icons.inbox_outlined,
+                    size: 56, color: AppColors.textMuted),
+                const SizedBox(height: 12),
                 Text(
-                  'Нет запросов',
-                  style: TextStyle(fontSize: 18, color: Colors.grey[600]),
+                  _emptyText(_selectedFilter),
+                  style: const TextStyle(
+                    fontSize: 15,
+                    color: AppColors.textSecondary,
+                  ),
                 ),
               ],
             ),
@@ -120,55 +130,46 @@ class _AdminVerificationPanelState extends State<AdminVerificationPanel> {
         }
 
         return ListView.builder(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
           itemCount: requests.length,
           itemBuilder: (context, index) {
-            final request = requests[index];
-            return _buildVerificationCard(request);
+            return _buildVerificationCard(requests[index]);
           },
         );
       },
     );
   }
 
-  Widget _buildVerificationCard(QueryDocumentSnapshot<Map<String, dynamic>> request) {
-    final data = request.data();
-    final userId = data['userId'];
-    final status = data['status'];
-    final submittedAt = (data['submittedAt'] as Timestamp?)?.toDate();
-    final selfieUrl = data['selfieUrl'];
-    final documentUrl = data['documentUrl'];
-
-    Color statusColor;
-    IconData statusIcon;
-    String statusText;
-
-    switch (status) {
+  String _emptyText(String filter) {
+    switch (filter) {
       case 'pending':
-        statusColor = Colors.orange;
-        statusIcon = Icons.hourglass_empty;
-        statusText = 'Ожидает';
-        break;
+        return 'Нет заявок на рассмотрении';
       case 'approved':
-        statusColor = Colors.green;
-        statusIcon = Icons.check_circle;
-        statusText = 'Одобрено';
-        break;
+        return 'Пока никого не одобрили';
       case 'rejected':
-        statusColor = Colors.red;
-        statusIcon = Icons.cancel;
-        statusText = 'Отклонено';
-        break;
+        return 'Отклонённых заявок нет';
       default:
-        statusColor = Colors.grey;
-        statusIcon = Icons.help;
-        statusText = 'Неизвестно';
+        return 'Заявок пока нет';
     }
+  }
 
-    return Card(
-      margin: const EdgeInsets.only(bottom: 16),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-      elevation: 2,
+  Widget _buildVerificationCard(
+      QueryDocumentSnapshot<Map<String, dynamic>> request) {
+    final data = request.data();
+    final userId = data['userId'] as String? ?? request.id;
+    final status = data['status'] as String? ?? 'pending';
+    final submittedAt = (data['submittedAt'] as Timestamp?)?.toDate();
+    final selfieUrl = data['selfieUrl'] as String?;
+    final documentUrl = data['documentUrl'] as String?;
+    final reviewNotes = data['reviewNotes'] as String?;
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: AppColors.border),
+      ),
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -176,111 +177,39 @@ class _AdminVerificationPanelState extends State<AdminVerificationPanel> {
           children: [
             Row(
               children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: statusColor.withOpacity(0.1),
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: statusColor),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(statusIcon, size: 16, color: statusColor),
-                      const SizedBox(width: 4),
-                      Text(
-                        statusText,
-                        style: TextStyle(
-                          color: statusColor,
-                          fontWeight: FontWeight.bold,
-                          fontSize: 12,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+                _StatusPill(status: status),
                 const Spacer(),
                 if (submittedAt != null)
                   Text(
                     _formatDate(submittedAt),
-                    style: TextStyle(color: Colors.grey[600], fontSize: 12),
+                    style: const TextStyle(
+                      color: AppColors.textMuted,
+                      fontSize: 12,
+                    ),
                   ),
               ],
             ),
             const SizedBox(height: 16),
-            
-            // Информация о пользователе
-            FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-              future: FirebaseFirestore.instance
-                  .collection('users')
-                  .doc(userId)
-                  .get(),
-              builder: (context, userSnapshot) {
-                if (!userSnapshot.hasData) {
-                  return const CircularProgressIndicator();
-                }
-
-                final userData = userSnapshot.data?.data();
-                final name = userData?['name'] ?? 'Неизвестно';
-                final age = userData?['age'] ?? 0;
-                final avatarUrl = userData?['avatarUrl'];
-
-                return Row(
-                  children: [
-                    CircleAvatar(
-                      radius: 30,
-                      backgroundColor: Colors.grey[300],
-                      backgroundImage: avatarUrl != null 
-                          ? NetworkImage(avatarUrl)
-                          : null,
-                      child: avatarUrl == null
-                          ? const Icon(Icons.person, size: 30)
-                          : null,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            name,
-                            style: const TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          Text(
-                            '$age лет • ID: ${userId.substring(0, 8)}...',
-                            style: TextStyle(
-                              fontSize: 14,
-                              color: Colors.grey[600],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                );
-              },
-            ),
-
+            _UserRow(userId: userId),
             const SizedBox(height: 16),
-            const Divider(),
+            const Divider(height: 1, color: AppColors.divider),
             const SizedBox(height: 16),
-
-            // Документы
             const Text(
-              'Документы:',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              'Документы',
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: AppColors.textPrimary,
+              ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             Row(
               children: [
                 if (selfieUrl != null) ...[
                   Expanded(
                     child: _buildDocumentPreview('Селфи', selfieUrl),
                   ),
-                  const SizedBox(width: 12),
+                  const SizedBox(width: 10),
                 ],
                 if (documentUrl != null)
                   Expanded(
@@ -288,21 +217,18 @@ class _AdminVerificationPanelState extends State<AdminVerificationPanel> {
                   ),
               ],
             ),
-
             if (status == 'pending') ...[
-              const SizedBox(height: 16),
-              const Divider(),
               const SizedBox(height: 16),
               Row(
                 children: [
                   Expanded(
-                    child: ElevatedButton.icon(
-                      onPressed: () => _showRejectDialog(request.id, userId),
-                      icon: const Icon(Icons.close),
+                    child: OutlinedButton.icon(
+                      onPressed: () => _showRejectDialog(userId),
+                      icon: const Icon(Icons.close_rounded, size: 18),
                       label: const Text('Отклонить'),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.red,
-                        foregroundColor: Colors.white,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.error,
+                        side: const BorderSide(color: AppColors.border),
                         padding: const EdgeInsets.symmetric(vertical: 12),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(12),
@@ -310,16 +236,17 @@ class _AdminVerificationPanelState extends State<AdminVerificationPanel> {
                       ),
                     ),
                   ),
-                  const SizedBox(width: 12),
+                  const SizedBox(width: 10),
                   Expanded(
                     child: ElevatedButton.icon(
-                      onPressed: () => _approveVerification(request.id, userId),
-                      icon: const Icon(Icons.check),
+                      onPressed: () => _approveVerification(userId),
+                      icon: const Icon(Icons.check_rounded, size: 18),
                       label: const Text('Одобрить'),
                       style: ElevatedButton.styleFrom(
-                        backgroundColor: Colors.green,
+                        backgroundColor: AppColors.textPrimary,
                         foregroundColor: Colors.white,
                         padding: const EdgeInsets.symmetric(vertical: 12),
+                        elevation: 0,
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(12),
                         ),
@@ -329,24 +256,35 @@ class _AdminVerificationPanelState extends State<AdminVerificationPanel> {
                 ],
               ),
             ],
-
-            if (data['reviewNotes'] != null) ...[
-              const SizedBox(height: 16),
+            if (reviewNotes != null && reviewNotes.isNotEmpty) ...[
+              const SizedBox(height: 14),
               Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: Colors.grey[100],
-                  borderRadius: BorderRadius.circular(8),
+                  color: AppColors.surfaceAlt,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: AppColors.border),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
-                      'Комментарий:',
-                      style: TextStyle(fontWeight: FontWeight.bold),
+                      'Комментарий',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.textSecondary,
+                      ),
                     ),
                     const SizedBox(height: 4),
-                    Text(data['reviewNotes']),
+                    Text(
+                      reviewNotes,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        color: AppColors.textPrimary,
+                        height: 1.4,
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -365,14 +303,18 @@ class _AdminVerificationPanelState extends State<AdminVerificationPanel> {
         children: [
           Text(
             label,
-            style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+              color: AppColors.textSecondary,
+            ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           Container(
-            height: 120,
+            height: 130,
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: Colors.grey[300]!),
+              border: Border.all(color: AppColors.border),
               image: DecorationImage(
                 image: NetworkImage(url),
                 fit: BoxFit.cover,
@@ -386,15 +328,17 @@ class _AdminVerificationPanelState extends State<AdminVerificationPanel> {
                   end: Alignment.bottomCenter,
                   colors: [
                     Colors.transparent,
-                    Colors.black.withOpacity(0.3),
+                    Colors.black.withOpacity(0.25),
                   ],
+                  stops: const [0.6, 1.0],
                 ),
               ),
               child: const Align(
                 alignment: Alignment.bottomRight,
                 child: Padding(
-                  padding: EdgeInsets.all(8.0),
-                  child: Icon(Icons.zoom_in, color: Colors.white),
+                  padding: EdgeInsets.all(6),
+                  child: Icon(Icons.zoom_in_rounded,
+                      color: Colors.white, size: 18),
                 ),
               ),
             ),
@@ -407,90 +351,90 @@ class _AdminVerificationPanelState extends State<AdminVerificationPanel> {
   void _showFullImage(String url) {
     showDialog(
       context: context,
-      builder: (context) => Dialog(
-        backgroundColor: Colors.transparent,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Align(
-              alignment: Alignment.topRight,
-              child: IconButton(
-                icon: const Icon(Icons.close, color: Colors.white, size: 30),
-                onPressed: () => Navigator.pop(context),
-              ),
+      barrierColor: Colors.black.withOpacity(0.9),
+      builder: (_) => Stack(
+        children: [
+          Center(
+            child: InteractiveViewer(
+              child: Image.network(url, fit: BoxFit.contain),
             ),
-            InteractiveViewer(
-              child: Image.network(url),
+          ),
+          Positioned(
+            top: 40,
+            right: 16,
+            child: IconButton(
+              icon: const Icon(Icons.close_rounded,
+                  color: Colors.white, size: 28),
+              onPressed: () => Navigator.pop(context),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
 
-  Future<void> _approveVerification(String requestId, String userId) async {
+  Future<void> _approveVerification(String userId) async {
     try {
-      final currentUser = FirebaseAuth.instance.currentUser;
-      
-      // Обновляем запрос на верификацию
-      await FirebaseFirestore.instance
-          .collection('verification_requests')
-          .doc(requestId)
-          .update({
-        'status': 'approved',
-        'reviewedAt': FieldValue.serverTimestamp(),
-        'reviewedBy': currentUser?.uid,
-      });
-
-      // Обновляем профиль пользователя
-      await FirebaseFirestore.instance
-          .collection('users')
-          .doc(userId)
-          .update({
-        'isVerified': true,
-        'verificationStatus': 'approved',
-        'verificationReviewedAt': FieldValue.serverTimestamp(),
-      });
-
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('✅ Верификация одобрена!'),
-            backgroundColor: Colors.green,
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Ошибка: $e'),
-            backgroundColor: Colors.red,
-          ),
-        );
-      }
+      await _service.approve(userId);
+      if (!mounted) return;
+      _toast('Верификация одобрена', color: AppColors.success);
+    } catch (e, st) {
+      AppLogger.e(_tag, 'approve failed', error: e, stackTrace: st);
+      if (mounted) _toast('Ошибка: $e', color: AppColors.error);
     }
   }
 
-  void _showRejectDialog(String requestId, String userId) {
+  void _showRejectDialog(String userId) {
     final reasonController = TextEditingController();
-
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Отклонить верификацию'),
+      builder: (_) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+        ),
+        title: const Text(
+          'Отклонить заявку',
+          style: TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Укажите причину отклонения:'),
-            const SizedBox(height: 16),
+            const Text(
+              'Опишите, почему заявка не прошла — пользователь увидит это.',
+              style: TextStyle(
+                fontSize: 13,
+                color: AppColors.textSecondary,
+                height: 1.4,
+              ),
+            ),
+            const SizedBox(height: 12),
             TextField(
               controller: reasonController,
               maxLines: 3,
               decoration: InputDecoration(
-                hintText: 'Например: Документ нечеткий...',
+                hintText: 'Например: документ нечёткий',
+                hintStyle: const TextStyle(color: AppColors.textMuted),
+                filled: true,
+                fillColor: AppColors.surface,
+                contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 12, vertical: 10),
                 border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: const BorderSide(color: AppColors.border),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: const BorderSide(color: AppColors.border),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  borderSide: const BorderSide(
+                      color: AppColors.textPrimary, width: 1.2),
                 ),
               ),
             ),
@@ -499,92 +443,189 @@ class _AdminVerificationPanelState extends State<AdminVerificationPanel> {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
-            child: const Text('Отмена'),
+            child: const Text(
+              'Отмена',
+              style: TextStyle(color: AppColors.textSecondary),
+            ),
           ),
           ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.error,
+              foregroundColor: Colors.white,
+              elevation: 0,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
             onPressed: () {
               Navigator.pop(context);
-              _rejectVerification(
-                requestId,
-                userId,
-                reasonController.text.trim(),
-              );
+              _rejectVerification(userId, reasonController.text.trim());
             },
-            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
-            child: const Text('Отклонить', style: TextStyle(color: Colors.white)),
+            child: const Text('Отклонить'),
           ),
         ],
       ),
     );
   }
 
-  Future<void> _rejectVerification(
-    String requestId,
-    String userId,
-    String reason,
-  ) async {
+  Future<void> _rejectVerification(String userId, String reason) async {
     try {
-      final currentUser = FirebaseAuth.instance.currentUser;
-      final rejectionReason = reason.isEmpty 
-          ? 'Документы не соответствуют требованиям'
-          : reason;
-
-      // Обновляем запрос на верификацию
-      await FirebaseFirestore.instance
-          .collection('verification_requests')
-          .doc(requestId)
-          .update({
-        'status': 'rejected',
-        'reviewedAt': FieldValue.serverTimestamp(),
-        'reviewedBy': currentUser?.uid,
-        'reviewNotes': rejectionReason,
-      });
-
-      // Обновляем профиль пользователя
-      await FirebaseFirestore.instance
-          .collection('users')
-          .doc(userId)
-          .update({
-        'isVerified': false,
-        'verificationStatus': 'rejected',
-        'verificationReviewedAt': FieldValue.serverTimestamp(),
-        'verificationNotes': rejectionReason,
-      });
-
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('❌ Верификация отклонена'),
-            backgroundColor: Colors.orange,
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Ошибка: $e'),
-            backgroundColor: Colors.red,
-          ),
-        );
-      }
+      await _service.reject(userId, reason: reason);
+      if (!mounted) return;
+      _toast('Заявка отклонена', color: AppColors.warning);
+    } catch (e, st) {
+      AppLogger.e(_tag, 'reject failed', error: e, stackTrace: st);
+      if (mounted) _toast('Ошибка: $e', color: AppColors.error);
     }
+  }
+
+  void _toast(String msg, {Color? color}) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(msg),
+        backgroundColor: color ?? AppColors.textPrimary,
+        behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+        ),
+      ),
+    );
   }
 
   String _formatDate(DateTime date) {
     final now = DateTime.now();
-    final difference = now.difference(date);
+    final diff = now.difference(date);
+    if (diff.inMinutes < 1) return 'только что';
+    if (diff.inHours < 1) return '${diff.inMinutes} мин назад';
+    if (diff.inDays < 1) return '${diff.inHours} ч назад';
+    if (diff.inDays < 7) return '${diff.inDays} д назад';
+    return '${date.day}.${date.month.toString().padLeft(2, '0')}.${date.year}';
+  }
+}
 
-    if (difference.inMinutes < 1) {
-      return 'Только что';
-    } else if (difference.inHours < 1) {
-      return '${difference.inMinutes} мин назад';
-    } else if (difference.inDays < 1) {
-      return '${difference.inHours} ч назад';
-    } else if (difference.inDays < 7) {
-      return '${difference.inDays} д назад';
-    } else {
-      return '${date.day}.${date.month}.${date.year}';
+class _StatusPill extends StatelessWidget {
+  const _StatusPill({required this.status});
+  final String status;
+
+  @override
+  Widget build(BuildContext context) {
+    late final Color color;
+    late final IconData icon;
+    late final String text;
+
+    switch (status) {
+      case 'pending':
+        color = AppColors.warning;
+        icon = Icons.hourglass_empty_rounded;
+        text = 'Ожидает';
+        break;
+      case 'approved':
+        color = AppColors.success;
+        icon = Icons.check_circle_rounded;
+        text = 'Одобрено';
+        break;
+      case 'rejected':
+        color = AppColors.error;
+        icon = Icons.cancel_rounded;
+        text = 'Отклонено';
+        break;
+      default:
+        color = AppColors.textMuted;
+        icon = Icons.help_outline_rounded;
+        text = 'Неизвестно';
     }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.1),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: color.withOpacity(0.35)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 13, color: color),
+          const SizedBox(width: 4),
+          Text(
+            text,
+            style: TextStyle(
+              color: color,
+              fontWeight: FontWeight.w600,
+              fontSize: 12,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _UserRow extends StatelessWidget {
+  const _UserRow({required this.userId});
+  final String userId;
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      future:
+          FirebaseFirestore.instance.collection('users').doc(userId).get(),
+      builder: (context, userSnapshot) {
+        final userData = userSnapshot.data?.data();
+        final name = userData?['name'] as String? ?? 'Неизвестно';
+        final age = userData?['age'] ?? 0;
+        final avatarUrl = userData?['avatarUrl'] as String?;
+
+        return Row(
+          children: [
+            Container(
+              width: 52,
+              height: 52,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: AppColors.surfaceAlt,
+                border: Border.all(color: AppColors.border),
+                image: avatarUrl != null && avatarUrl.isNotEmpty
+                    ? DecorationImage(
+                        image: NetworkImage(avatarUrl),
+                        fit: BoxFit.cover,
+                      )
+                    : null,
+              ),
+              child: avatarUrl == null || avatarUrl.isEmpty
+                  ? const Icon(Icons.person_rounded,
+                      color: AppColors.textMuted, size: 26)
+                  : null,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    name,
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textPrimary,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '$age лет · ID ${userId.length > 8 ? "${userId.substring(0, 8)}…" : userId}',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: AppColors.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
+    );
   }
 }

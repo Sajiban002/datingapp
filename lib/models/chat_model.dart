@@ -1,4 +1,3 @@
-// lib/models/chat_model.dart
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 
@@ -61,6 +60,20 @@ class MessageModel {
   final bool isRead;
   final String? imageUrl;
 
+  final String? voiceUrl;
+
+  final int? voiceDurationMs;
+
+  final String? stickerUrl;
+
+  final String? videoNoteUrl;
+
+  final int? videoNoteDurationMs;
+
+  final String? videoNoteThumbUrl;
+
+  final bool deleted;
+
   MessageModel({
     required this.id,
     required this.senderId,
@@ -68,7 +81,23 @@ class MessageModel {
     required this.timestamp,
     this.isRead = false,
     this.imageUrl,
+    this.voiceUrl,
+    this.voiceDurationMs,
+    this.stickerUrl,
+    this.videoNoteUrl,
+    this.videoNoteDurationMs,
+    this.videoNoteThumbUrl,
+    this.deleted = false,
   });
+
+  bool get isVoice =>
+      !deleted && voiceUrl != null && voiceUrl!.isNotEmpty;
+  bool get isSticker =>
+      !deleted && stickerUrl != null && stickerUrl!.isNotEmpty;
+  bool get isVideoNote =>
+      !deleted && videoNoteUrl != null && videoNoteUrl!.isNotEmpty;
+  bool get isImage =>
+      !deleted && imageUrl != null && imageUrl!.isNotEmpty;
 
   factory MessageModel.fromFirestore(DocumentSnapshot<Map<String, dynamic>> snapshot) {
     final data = snapshot.data() ?? {};
@@ -78,7 +107,15 @@ class MessageModel {
       text: data['text'] ?? '',
       timestamp: data['timestamp'] ?? Timestamp.now(),
       isRead: data['isRead'] ?? false,
-      imageUrl: data['imageUrl'],
+      imageUrl: data['imageUrl'] as String?,
+      voiceUrl: data['voiceUrl'] as String?,
+      voiceDurationMs: (data['voiceDurationMs'] as num?)?.toInt(),
+      stickerUrl: data['stickerUrl'] as String?,
+      videoNoteUrl: data['videoNoteUrl'] as String?,
+      videoNoteDurationMs:
+          (data['videoNoteDurationMs'] as num?)?.toInt(),
+      videoNoteThumbUrl: data['videoNoteThumbUrl'] as String?,
+      deleted: data['deleted'] == true,
     );
   }
 
@@ -89,6 +126,14 @@ class MessageModel {
       'timestamp': timestamp,
       'isRead': isRead,
       if (imageUrl != null) 'imageUrl': imageUrl,
+      if (voiceUrl != null) 'voiceUrl': voiceUrl,
+      if (voiceDurationMs != null) 'voiceDurationMs': voiceDurationMs,
+      if (stickerUrl != null) 'stickerUrl': stickerUrl,
+      if (videoNoteUrl != null) 'videoNoteUrl': videoNoteUrl,
+      if (videoNoteDurationMs != null)
+        'videoNoteDurationMs': videoNoteDurationMs,
+      if (videoNoteThumbUrl != null)
+        'videoNoteThumbUrl': videoNoteThumbUrl,
     };
   }
 }

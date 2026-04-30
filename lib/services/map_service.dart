@@ -1,4 +1,3 @@
-// lib/services/map_service.dart
 
 import 'dart:math' as math;
 import 'package:cloud_firestore/cloud_firestore.dart';

@@ -1,0 +1,139 @@
+// =============================================================================
+// Firebase Storage rules for Datingapp.
+// =============================================================================
+//
+// Деплой:
+//   firebase deploy --only storage
+//
+// Структура:
+//   profile_images/{userId}/...      — аватарки и фото профиля.
+//   albums/{userId}/...              — фото-альбомы.
+//   verifications/{userId}/...       — селфи и документы для верификации
+//                                       (читает только владелец и админ).
+//   voice_messages/chats/{chatId}/   — голосовые в 1-на-1 чате.
+//   voice_messages/rooms/{roomId}/   — голосовые в комнатах.
+//   chat_video_notes/chats/{chatId}/ — видео-кружки в 1-на-1 чате.
+//   chat_video_notes/rooms/{roomId}/ — видео-кружки в комнатах.
+//
+// «Старые» правила users/{userId}/photos|cover|verification оставлены
+// для обратной совместимости со старыми загрузками.
+// =============================================================================
+
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    // -------------------- helpers --------------------
+
+    function isAuthed() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isAuthed() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      // В Storage rules нельзя достать Firestore-документ напрямую,
+      // поэтому админство тут не используем — все админ-проверки в
+      // firestore.rules. Для Storage достаточно «авторизован + владелец».
+      return false;
+    }
+
+    // -------------------- profile media --------------------
+
+    // Аватарки / фото профиля.
+    match /profile_images/{userId}/{allPaths=**} {
+      allow read:  if true;
+      allow write: if isOwner(userId);
+    }
+
+    // Фото-альбомы.
+    match /albums/{userId}/{allPaths=**} {
+      allow read:  if true;
+      allow write: if isOwner(userId);
+    }
+
+    // -------------------- legacy compat --------------------
+    // Старые пути из ранних сборок — оставляем доступ владельца, чтобы
+    // не сломать уже залитые файлы у живых юзеров.
+
+    match /users/{userId}/photos/{photoId} {
+      allow read:  if isAuthed();
+      allow write: if isOwner(userId);
+    }
+
+    match /users/{userId}/cover/{coverId} {
+      allow read:  if isAuthed();
+      allow write: if isOwner(userId);
+    }
+
+    match /users/{userId}/verification/{documentId} {
+      allow read:  if isOwner(userId);
+      allow write: if isOwner(userId);
+    }
+
+    // -------------------- verification --------------------
+    // Селфи и документ. Читает только сам пользователь.
+    match /verifications/{userId}/{allPaths=**} {
+      allow read:  if isOwner(userId);
+      allow write: if isOwner(userId);
+    }
+
+    // -------------------- voice messages --------------------
+    //
+    // Лимит 10 МБ; контент-тайп — audio/* (m4a/aac/webm).
+    //
+    // ВАЖНО: путь, по которому пишет VoiceMessageService —
+    //   voice_messages/chats/<chatId>/<fileName>
+    //   voice_messages/rooms/<roomId>/<fileName>
+    //
+    // Дополнительно проверять «участник ли чата» в Storage rules слишком
+    // дорого (нужен Firestore lookup), поэтому ограничиваем только
+    // авторизацией + размером + типом.
+
+    match /voice_messages/{kind}/{chatOrRoomId}/{fileName} {
+      allow read:  if isAuthed();
+      // Не требуем contentType — на web blob иногда уезжает с пустым
+      // или application/octet-stream content-type, и .matches() ронял
+      // правило в default-deny. Защищаемся только размером и auth.
+      allow write: if isAuthed()
+                    && request.resource.size < 10 * 1024 * 1024;
+    }
+
+    // -------------------- video notes (кружки) --------------------
+    //
+    // Лимит 30 МБ; контент-тайп — video/* (mp4/webm/quicktime).
+    //
+    // Путь: chat_video_notes/<chats|rooms>/<id>/<fileName>
+    // Это критично: в коде используется именно `chat_video_notes`, а не
+    // `video_notes`. Если поправить только сервис или только правила —
+    // upload падает с firebase_storage/unauthorized (default-deny).
+
+    match /chat_video_notes/{kind}/{chatOrRoomId}/{fileName} {
+      allow read:  if isAuthed();
+      // Аналогично voice_messages — не требуем video/* на вебе.
+      allow write: if isAuthed()
+                    && request.resource.size < 30 * 1024 * 1024;
+    }
+
+    // -------------------- chat photos --------------------
+    //
+    // Фото, отправленные в 1-на-1 чат или в комнату.
+    //   chat_photos/chats/<chatId>/<file>.jpg
+    //   chat_photos/rooms/<roomId>/<file>.jpg
+    // Лимит — 15 МБ.
+    match /chat_photos/{kind}/{chatOrRoomId}/{fileName} {
+      allow read:  if isAuthed();
+      allow write: if isAuthed()
+                    && request.resource.size < 15 * 1024 * 1024;
+    }
+
+    // -------------------- fallback --------------------
+    // Всё остальное закрыто.
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

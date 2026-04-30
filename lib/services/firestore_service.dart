@@ -1,18 +1,22 @@
-import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:dating_app/models/chat_model.dart';
 import 'package:dating_app/models/like_request_model.dart';
 import 'package:dating_app/models/user_model.dart';
-import 'package:dating_app/models/chat_model.dart';
+import 'package:dating_app/services/moderation_service.dart';
+import 'package:dating_app/utils/app_logger.dart';
+import 'package:dating_app/utils/geo_utils.dart';
 import 'package:firebase_auth/firebase_auth.dart' as auth;
 
 class FirestoreService {
+  static const String _tag = 'FirestoreService';
+
   final FirebaseFirestore _db = FirebaseFirestore.instance;
-  final String _usersCollection = 'users';
-  final String _swipesCollection = 'swipes';
-  final String _matchesCollection = 'matches';
-  final String _likeRequestsCollection = 'like_requests';
-  final String _chatsCollection = 'chats';
-  final String _messagesCollection = 'messages';
+  static const String _usersCollection = 'users';
+  static const String _swipesCollection = 'swipes';
+  static const String _likeRequestsCollection = 'like_requests';
+  static const String _chatsCollection = 'chats';
+  static const String _messagesCollection = 'messages';
 
   Future<void> createUserRecord(auth.User user, String name) async {
     final userRecord = UserModel(
@@ -22,18 +26,21 @@ class FirestoreService {
       createdAt: DateTime.now(),
       lastActive: DateTime.now(),
     );
-    await _db.collection(_usersCollection).doc(user.uid).set(userRecord.toFirestore(), SetOptions(merge: true));
+    await _db
+        .collection(_usersCollection)
+        .doc(user.uid)
+        .set(userRecord.toFirestore(), SetOptions(merge: true));
   }
 
   Future<UserModel?> getUserProfile(String uid) async {
     try {
-      final docSnapshot = await _db.collection(_usersCollection).doc(uid).get();
-      if (docSnapshot.exists) {
-        return UserModel.fromFirestore(docSnapshot);
-      }
+      final docSnapshot =
+          await _db.collection(_usersCollection).doc(uid).get();
+      if (docSnapshot.exists) return UserModel.fromFirestore(docSnapshot);
       return null;
-    } catch (e) {
-      print("Ошибка при получении профиля пользователя: $e");
+    } catch (e, st) {
+      AppLogger.e(_tag, 'getUserProfile($uid) failed',
+          error: e, stackTrace: st);
       return null;
     }
   }
@@ -42,34 +49,263 @@ class FirestoreService {
     await _db.collection(_usersCollection).doc(uid).update(data);
   }
 
-  Stream<List<UserModel>> getProfilesForSwipe(String currentUserId) {
+  Stream<UserModel> getUserProfileStream(String userId) {
     return _db
         .collection(_usersCollection)
-        .doc(currentUserId)
-        .collection(_swipesCollection)
+        .doc(userId)
         .snapshots()
-        .asyncMap((swipesSnapshot) async {
-      final swipedUserIds = swipesSnapshot.docs.map((doc) => doc.id).toList();
-      final excludedIds = [currentUserId, ...swipedUserIds];
-      
-      Query<Map<String, dynamic>> query = _db.collection(_usersCollection)
-                                             .where('isProfileComplete', isEqualTo: true);
-      
-      if (excludedIds.isNotEmpty) {
-        final queryableExcludedIds = excludedIds.length > 10 
-            ? excludedIds.sublist(0, 10) 
-            : excludedIds;
-        query = query.where(FieldPath.documentId, whereNotIn: queryableExcludedIds);
+        .map((snapshot) {
+      if (!snapshot.exists) {
+        throw StateError('Профиль с id $userId не найден');
       }
-      
-      final usersSnapshot = await query.limit(20).get();
-
-      return usersSnapshot.docs
-          .map((doc) => UserModel.fromFirestore(doc))
-          .toList();
-    });
+      return UserModel.fromFirestore(snapshot);
+    }).handleError((e, st) {
+      AppLogger.w(_tag, 'getUserProfileStream error: $e');
+    }, test: _isPermissionError);
   }
-  
+
+  static bool _isPermissionError(dynamic e) {
+    final s = e.toString().toLowerCase();
+    return s.contains('permission-denied') ||
+        s.contains('insufficient permissions');
+  }
+
+  Future<void> updateUserAvatar(String userId, String avatarUrl) async {
+    try {
+      await _db
+          .collection(_usersCollection)
+          .doc(userId)
+          .update({'avatarUrl': avatarUrl});
+    } catch (e, st) {
+      AppLogger.e(_tag, 'updateUserAvatar failed',
+          error: e, stackTrace: st);
+      rethrow;
+    }
+  }
+
+  Future<void> updateUserCoverImage(String userId, String coverUrl) async {
+    try {
+      await _db
+          .collection(_usersCollection)
+          .doc(userId)
+          .update({'coverImageUrl': coverUrl});
+    } catch (e, st) {
+      AppLogger.e(_tag, 'updateUserCoverImage failed',
+          error: e, stackTrace: st);
+      rethrow;
+    }
+  }
+
+  Future<void> addPhotoToAlbum(String userId, String photoUrl) async {
+    try {
+      await _db.collection(_usersCollection).doc(userId).update({
+        'photoAlbum': FieldValue.arrayUnion([photoUrl]),
+      });
+    } catch (e, st) {
+      AppLogger.e(_tag, 'addPhotoToAlbum failed',
+          error: e, stackTrace: st);
+      rethrow;
+    }
+  }
+
+  Future<void> removePhotoFromAlbum(String userId, String photoUrl) async {
+    try {
+      await _db.collection(_usersCollection).doc(userId).update({
+        'photoAlbum': FieldValue.arrayRemove([photoUrl]),
+      });
+    } catch (e, st) {
+      AppLogger.e(_tag, 'removePhotoFromAlbum failed',
+          error: e, stackTrace: st);
+      rethrow;
+    }
+  }
+
+  Future<void> updateUserAbout(String userId, String about) async {
+    try {
+      await _db
+          .collection(_usersCollection)
+          .doc(userId)
+          .update({'about': about});
+    } catch (e, st) {
+      AppLogger.e(_tag, 'updateUserAbout failed',
+          error: e, stackTrace: st);
+      rethrow;
+    }
+  }
+
+  Future<void> addFavoriteAlbum(String userId, FavoriteAlbum album) async {
+    try {
+      await _db.collection(_usersCollection).doc(userId).update({
+        'favoriteAlbums': FieldValue.arrayUnion([album.toMap()]),
+      });
+    } catch (e, st) {
+      AppLogger.e(_tag, 'addFavoriteAlbum failed',
+          error: e, stackTrace: st);
+      rethrow;
+    }
+  }
+
+  Future<void> removeFavoriteAlbum(
+      String userId, FavoriteAlbum album) async {
+    try {
+      final snap =
+          await _db.collection(_usersCollection).doc(userId).get();
+      final data = snap.data();
+      if (data == null) return;
+      final list = (data['favoriteAlbums'] as List?) ?? const [];
+      final filtered = list
+          .whereType<Map>()
+          .where((m) =>
+              FavoriteAlbum.fromMap(Map<String, dynamic>.from(m)).key !=
+              album.key)
+          .map((m) => Map<String, dynamic>.from(m))
+          .toList();
+      await _db.collection(_usersCollection).doc(userId).update({
+        'favoriteAlbums': filtered,
+      });
+    } catch (e, st) {
+      AppLogger.e(_tag, 'removeFavoriteAlbum failed',
+          error: e, stackTrace: st);
+      rethrow;
+    }
+  }
+
+  Future<List<UserModel>> getProfilesForSwipe(
+    String currentUserId, {
+    bool verifiedOnly = false,
+    String? gender,
+  }) async {
+    try {
+      final swipesSnapshot = await _db
+          .collection(_usersCollection)
+          .doc(currentUserId)
+          .collection(_swipesCollection)
+          .get();
+      final swipedUserIds =
+          swipesSnapshot.docs.map((doc) => doc.id).toSet();
+
+      final hidden =
+          await ModerationService().fetchHiddenUids(currentUserId);
+
+      Query<Map<String, dynamic>> q = _db
+          .collection(_usersCollection)
+          .where('isProfileComplete', isEqualTo: true);
+      if (verifiedOnly) {
+        q = q.where('isVerified', isEqualTo: true);
+      }
+      if (gender != null) {
+        q = q.where('gender', isEqualTo: gender);
+      }
+      final usersSnapshot = await q.limit(50).get();
+
+      final profiles = <UserModel>[];
+      for (final doc in usersSnapshot.docs) {
+        if (doc.id == currentUserId) continue;
+        if (swipedUserIds.contains(doc.id)) continue;
+        if (hidden.contains(doc.id)) continue;
+        profiles.add(UserModel.fromFirestore(doc));
+      }
+
+      profiles.sort((a, b) {
+        if (a.hasVerificationBadge == b.hasVerificationBadge) return 0;
+        return a.hasVerificationBadge ? -1 : 1;
+      });
+
+      AppLogger.i(_tag,
+          'getProfilesForSwipe(verifiedOnly=$verifiedOnly, gender=$gender) → ${profiles.length}');
+      return profiles;
+    } catch (e, st) {
+      AppLogger.e(_tag, 'getProfilesForSwipe failed',
+          error: e, stackTrace: st);
+      return <UserModel>[];
+    }
+  }
+
+  Future<List<NearbyProfile>> getNearbyProfiles(
+    String currentUserId, {
+    required double myLat,
+    required double myLng,
+    required double radiusKm,
+    String? gender,
+  }) async {
+    try {
+      final swipesSnapshot = await _db
+          .collection(_usersCollection)
+          .doc(currentUserId)
+          .collection(_swipesCollection)
+          .get();
+      final swipedUserIds =
+          swipesSnapshot.docs.map((doc) => doc.id).toSet();
+
+      final hidden =
+          await ModerationService().fetchHiddenUids(currentUserId);
+
+      Query<Map<String, dynamic>> q = _db
+          .collection(_usersCollection)
+          .where('isProfileComplete', isEqualTo: true)
+          .where('showNearby', isEqualTo: true);
+      if (gender != null) {
+        q = q.where('gender', isEqualTo: gender);
+      }
+      final usersSnapshot = await q.limit(200).get();
+
+      final result = <NearbyProfile>[];
+      for (final doc in usersSnapshot.docs) {
+        if (doc.id == currentUserId) continue;
+        if (swipedUserIds.contains(doc.id)) continue;
+        if (hidden.contains(doc.id)) continue;
+
+        final data = doc.data();
+        final loc = data['location'];
+        if (loc is! GeoPoint) continue;
+
+        final km = GeoUtils.distanceKm(
+          myLat,
+          myLng,
+          loc.latitude,
+          loc.longitude,
+        );
+        if (km > radiusKm) continue;
+
+        result.add(NearbyProfile(
+          user: UserModel.fromFirestore(doc),
+          distanceKm: km,
+        ));
+      }
+
+      result.sort((a, b) => a.distanceKm.compareTo(b.distanceKm));
+      AppLogger.i(_tag,
+          'getNearbyProfiles(r=$radiusKm, gender=$gender) → ${result.length}');
+      return result;
+    } catch (e, st) {
+      AppLogger.e(_tag, 'getNearbyProfiles failed',
+          error: e, stackTrace: st);
+      return <NearbyProfile>[];
+    }
+  }
+
+  Future<void> setNearbyOptIn({
+    required String uid,
+    required bool optIn,
+    double? latitude,
+    double? longitude,
+    String? city,
+  }) async {
+    final data = <String, dynamic>{
+      'showNearby': optIn,
+    };
+    if (latitude != null && longitude != null) {
+      data['location'] = GeoPoint(latitude, longitude);
+    }
+    if (city != null && city.isNotEmpty) {
+      data['city'] = city;
+    }
+    await _db.collection(_usersCollection).doc(uid).set(
+          data,
+          SetOptions(merge: true),
+        );
+  }
+
   Future<void> recordSwipe(
     String currentUserId,
     String swipedUserId,
@@ -87,66 +323,40 @@ class FirestoreService {
         'isSuperLiked': isSuperLiked,
         'timestamp': FieldValue.serverTimestamp(),
       });
-    } catch (e) {
-      print("Ошибка при записи свайпа: $e");
-    }
-  }
-  
-  Future<bool> checkForMatch(String currentUserId, String swipedUserId) async {
-    return false;
-  }
-
-  Future<void> createMatchRecord(String userId1, String userId2) async {
-  }
-
-  Stream<UserModel> getUserProfileStream(String userId) {
-    return _db.collection(_usersCollection).doc(userId).snapshots().map((snapshot) {
-      if (snapshot.exists) {
-        return UserModel.fromFirestore(snapshot);
-      } else {
-        throw Exception('User with ID $userId not found');
-      }
-    });
-  }
-
-  Future<void> updateUserMood(String userId, MoodStatus newMood) async {
-    try {
-      await _db.collection(_usersCollection).doc(userId).update({
-        'currentMood': newMood.toString().split('.').last,
-      });
-    } catch (e) {
-      print("Ошибка при обновлении настроения: $e");
+    } catch (e, st) {
+      AppLogger.e(_tag, 'recordSwipe failed', error: e, stackTrace: st);
     }
   }
 
-  
   Future<void> sendLikeRequest(String senderId, String receiverId) async {
     try {
-      final query = await _db
+      final existing = await _db
           .collection(_likeRequestsCollection)
           .where('senderId', isEqualTo: senderId)
           .where('receiverId', isEqualTo: receiverId)
           .limit(1)
           .get();
 
-      if (query.docs.isEmpty) {
+      if (existing.docs.isEmpty) {
         await _db.collection(_likeRequestsCollection).add({
           'senderId': senderId,
           'receiverId': receiverId,
           'status': 'pending',
           'timestamp': FieldValue.serverTimestamp(),
         });
-        print("✅ Запрос успешно отправлен от $senderId к $receiverId");
+        AppLogger.i(_tag, 'sendLikeRequest: $senderId → $receiverId');
       } else {
-        print("⚠️ Запрос уже существует");
+        AppLogger.w(_tag, 'sendLikeRequest: уже существует');
       }
-    } catch (e) {
-      print("❌ Ошибка при отправке запроса: $e");
+    } catch (e, st) {
+      AppLogger.e(_tag, 'sendLikeRequest failed',
+          error: e, stackTrace: st);
       rethrow;
     }
   }
 
-  Stream<List<LikeRequestModel>> getIncomingLikeRequestsStream(String receiverId) {
+  Stream<List<LikeRequestModel>> getIncomingLikeRequestsStream(
+      String receiverId) {
     return _db
         .collection(_likeRequestsCollection)
         .where('receiverId', isEqualTo: receiverId)
@@ -154,52 +364,37 @@ class FirestoreService {
         .orderBy('timestamp', descending: true)
         .snapshots()
         .asyncMap((snapshot) async {
-          print("📨 Получено ${snapshot.docs.length} запросов для пользователя $receiverId");
-          
-          final requests = <LikeRequestModel>[];
-          for (final doc in snapshot.docs) {
-            try {
-              final data = doc.data();
-              final senderId = data['senderId'] as String?;
-              
-              if (senderId == null || senderId.isEmpty) {
-                print("⚠️ Пропускаем запрос ${doc.id}: отсутствует senderId");
-                continue;
-              }
+      final requests = <LikeRequestModel>[];
+      for (final doc in snapshot.docs) {
+        try {
+          final data = doc.data();
+          final senderId = data['senderId'] as String?;
+          if (senderId == null || senderId.isEmpty) continue;
 
-              final senderProfile = await getUserProfile(senderId);
-              
-              if (senderProfile == null) {
-                print("⚠️ Пропускаем запрос ${doc.id}: профиль отправителя $senderId не найден");
-                continue;
-              }
+          final senderProfile = await getUserProfile(senderId);
+          if (senderProfile == null) continue;
 
-              final request = LikeRequestModel.fromFirestore(doc, senderProfile.toFirestore());
-              requests.add(request);
-              
-              print("✅ Обработан запрос от ${senderProfile.name ?? 'Unknown'}");
-            } catch (e) {
-              print("❌ Ошибка обработки запроса ${doc.id}: $e");
-            }
-          }
-          
-          print("📋 Всего обработано запросов: ${requests.length}");
-          return requests;
-        });
+          requests.add(LikeRequestModel.fromFirestore(
+              doc, senderProfile.toFirestore()));
+        } catch (e, st) {
+          AppLogger.e(_tag, 'parse like-request failed',
+              error: e, stackTrace: st);
+        }
+      }
+      return requests;
+    }).handleError((e, st) {
+      AppLogger.w(_tag, 'incomingLikeRequests error: $e');
+    }, test: _isPermissionError);
   }
 
-  Future<void> acceptLikeRequest(String requestId, String senderId, String receiverId) async {
+  Future<void> acceptLikeRequest(
+      String requestId, String senderId, String receiverId) async {
     try {
-      print("🔄 Принятие запроса: $requestId");
-      
       final chatRef = await _db.collection(_chatsCollection).add({
         'participants': [senderId, receiverId],
         'lastMessage': 'Начните общение!',
         'lastMessageTimestamp': FieldValue.serverTimestamp(),
-        'unreadCount': {
-          senderId: 0,
-          receiverId: 0,
-        },
+        'unreadCount': {senderId: 0, receiverId: 0},
         'createdAt': FieldValue.serverTimestamp(),
       });
 
@@ -219,24 +414,68 @@ class FirestoreService {
         },
       });
 
-      await _db.collection(_likeRequestsCollection).doc(requestId).delete();
-      
-      print("✅ Чат успешно создан с ID: ${chatRef.id}");
-    } catch (e) {
-      print("❌ Ошибка при принятии запроса: $e");
+      await _db
+          .collection(_likeRequestsCollection)
+          .doc(requestId)
+          .delete();
+
+      AppLogger.i(_tag, 'acceptLikeRequest → chat ${chatRef.id}');
+    } catch (e, st) {
+      AppLogger.e(_tag, 'acceptLikeRequest failed',
+          error: e, stackTrace: st);
       rethrow;
     }
   }
 
-  Future<void> declineLikeRequest(String requestId) async {
-    try {
-      await _db.collection(_likeRequestsCollection).doc(requestId).delete();
-      print("✅ Запрос $requestId отклонён");
-    } catch (e) {
-      print("❌ Ошибка при отклонении запроса: $e");
+  Future<String> getOrCreateOneOnOneChat({
+    required String myUid,
+    required String otherUid,
+  }) async {
+    final snap = await _db
+        .collection(_chatsCollection)
+        .where('participants', arrayContains: myUid)
+        .get();
+    for (final d in snap.docs) {
+      final parts = (d.data()['participants'] as List?) ?? const [];
+      if (parts.length == 2 && parts.contains(otherUid)) {
+        return d.id;
+      }
     }
+
+    final me = await getUserProfile(myUid);
+    final them = await getUserProfile(otherUid);
+    final ref = await _db.collection(_chatsCollection).add({
+      'participants': [myUid, otherUid],
+      'lastMessage': 'Начните общение!',
+      'lastMessageTimestamp': FieldValue.serverTimestamp(),
+      'unreadCount': {myUid: 0, otherUid: 0},
+      'createdAt': FieldValue.serverTimestamp(),
+      'participantsData': {
+        myUid: {
+          'name': me?.name ?? 'Пользователь',
+          'avatarUrl': me?.avatarUrl ?? '',
+        },
+        otherUid: {
+          'name': them?.name ?? 'Пользователь',
+          'avatarUrl': them?.avatarUrl ?? '',
+        },
+      },
+    });
+    return ref.id;
   }
 
+  Future<void> declineLikeRequest(String requestId) async {
+    try {
+      await _db
+          .collection(_likeRequestsCollection)
+          .doc(requestId)
+          .delete();
+      AppLogger.i(_tag, 'declineLikeRequest $requestId');
+    } catch (e, st) {
+      AppLogger.e(_tag, 'declineLikeRequest failed',
+          error: e, stackTrace: st);
+    }
+  }
 
   Stream<List<ChatModel>> getChatsStream(String userId) {
     return _db
@@ -244,11 +483,11 @@ class FirestoreService {
         .where('participants', arrayContains: userId)
         .orderBy('lastMessageTimestamp', descending: true)
         .snapshots()
-        .map((snapshot) {
-          return snapshot.docs
-              .map((doc) => ChatModel.fromFirestore(doc))
-              .toList();
-        });
+        .map((snapshot) =>
+            snapshot.docs.map((doc) => ChatModel.fromFirestore(doc)).toList())
+        .handleError((e, st) {
+      AppLogger.w(_tag, 'chats stream error: $e');
+    }, test: _isPermissionError);
   }
 
   Stream<List<MessageModel>> getMessagesStream(String chatId) {
@@ -259,21 +498,89 @@ class FirestoreService {
         .orderBy('timestamp', descending: true)
         .limit(100)
         .snapshots()
-        .map((snapshot) {
-          return snapshot.docs
-              .map((doc) => MessageModel.fromFirestore(doc))
-              .toList();
-        });
+        .map((snapshot) => snapshot.docs
+            .map((doc) => MessageModel.fromFirestore(doc))
+            .toList())
+        .handleError((e, st) {
+      AppLogger.w(_tag, 'messages stream error: $e');
+    }, test: _isPermissionError);
   }
 
-  Future<void> sendMessage(String chatId, String senderId, String text) async {
+  Future<void> sendImageMessage({
+    required String chatId,
+    required String senderId,
+    required String imageUrl,
+  }) async {
     try {
       final chatRef = _db.collection(_chatsCollection).doc(chatId);
       final chatDoc = await chatRef.get();
-      
-      if (!chatDoc.exists) {
-        throw Exception('Чат не найден');
+      if (!chatDoc.exists) throw Exception('Чат не найден');
+
+      final chatData = chatDoc.data()!;
+      final participants = List<String>.from(chatData['participants']);
+      final receiverId = participants.firstWhere((id) => id != senderId);
+
+      await chatRef.collection(_messagesCollection).add({
+        'senderId': senderId,
+        'text': '',
+        'imageUrl': imageUrl,
+        'timestamp': FieldValue.serverTimestamp(),
+        'isRead': false,
+      });
+
+      final unread = Map<String, int>.from(chatData['unreadCount'] ?? {});
+      unread[receiverId] = (unread[receiverId] ?? 0) + 1;
+      unread[senderId] = 0;
+
+      await chatRef.update({
+        'lastMessage': '📷 Фото',
+        'lastMessageTimestamp': FieldValue.serverTimestamp(),
+        'unreadCount': unread,
+      });
+    } catch (e, st) {
+      AppLogger.e(_tag, 'sendImageMessage failed', error: e, stackTrace: st);
+      rethrow;
+    }
+  }
+
+  Future<void> deleteMessage({
+    required String chatId,
+    required String messageId,
+    required String currentUserId,
+  }) async {
+    try {
+      final ref = _db
+          .collection(_chatsCollection)
+          .doc(chatId)
+          .collection(_messagesCollection)
+          .doc(messageId);
+      final snap = await ref.get();
+      if (!snap.exists) return;
+      final data = snap.data()!;
+      if (data['senderId'] != currentUserId) {
+        throw Exception('Можно удалять только свои сообщения');
       }
+      await ref.update({
+        'deleted': true,
+        'text': '',
+        'voiceUrl': null,
+        'stickerUrl': null,
+        'videoNoteUrl': null,
+        'imageUrl': null,
+        'deletedAt': FieldValue.serverTimestamp(),
+      });
+    } catch (e, st) {
+      AppLogger.e(_tag, 'deleteMessage failed', error: e, stackTrace: st);
+      rethrow;
+    }
+  }
+
+  Future<void> sendMessage(
+      String chatId, String senderId, String text) async {
+    try {
+      final chatRef = _db.collection(_chatsCollection).doc(chatId);
+      final chatDoc = await chatRef.get();
+      if (!chatDoc.exists) throw Exception('Чат не найден');
 
       final chatData = chatDoc.data()!;
       final participants = List<String>.from(chatData['participants']);
@@ -286,17 +593,135 @@ class FirestoreService {
         'isRead': false,
       });
 
-      final currentUnreadCount = Map<String, int>.from(chatData['unreadCount'] ?? {});
-      currentUnreadCount[receiverId] = (currentUnreadCount[receiverId] ?? 0) + 1;
-      currentUnreadCount[senderId] = 0;
+      final unread = Map<String, int>.from(chatData['unreadCount'] ?? {});
+      unread[receiverId] = (unread[receiverId] ?? 0) + 1;
+      unread[senderId] = 0;
 
       await chatRef.update({
-        'lastMessage': text.length > 50 ? '${text.substring(0, 50)}...' : text,
+        'lastMessage':
+            text.length > 50 ? '${text.substring(0, 50)}...' : text,
         'lastMessageTimestamp': FieldValue.serverTimestamp(),
-        'unreadCount': currentUnreadCount,
+        'unreadCount': unread,
       });
-    } catch (e) {
-      print("Ошибка при отправке сообщения: $e");
+    } catch (e, st) {
+      AppLogger.e(_tag, 'sendMessage failed', error: e, stackTrace: st);
+      rethrow;
+    }
+  }
+
+  Future<void> sendSticker({
+    required String chatId,
+    required String senderId,
+    required String stickerUrl,
+  }) async {
+    try {
+      final chatRef = _db.collection(_chatsCollection).doc(chatId);
+      final chatDoc = await chatRef.get();
+      if (!chatDoc.exists) throw Exception('Чат не найден');
+
+      final chatData = chatDoc.data()!;
+      final participants = List<String>.from(chatData['participants']);
+      final receiverId = participants.firstWhere((id) => id != senderId);
+
+      await chatRef.collection(_messagesCollection).add({
+        'senderId': senderId,
+        'text': '',
+        'stickerUrl': stickerUrl,
+        'timestamp': FieldValue.serverTimestamp(),
+        'isRead': false,
+      });
+
+      final unread = Map<String, int>.from(chatData['unreadCount'] ?? {});
+      unread[receiverId] = (unread[receiverId] ?? 0) + 1;
+      unread[senderId] = 0;
+
+      await chatRef.update({
+        'lastMessage': 'Стикер',
+        'lastMessageTimestamp': FieldValue.serverTimestamp(),
+        'unreadCount': unread,
+      });
+    } catch (e, st) {
+      AppLogger.e(_tag, 'sendSticker failed', error: e, stackTrace: st);
+      rethrow;
+    }
+  }
+
+  Future<void> sendVoiceMessage({
+    required String chatId,
+    required String senderId,
+    required String voiceUrl,
+    required int durationMs,
+  }) async {
+    try {
+      final chatRef = _db.collection(_chatsCollection).doc(chatId);
+      final chatDoc = await chatRef.get();
+      if (!chatDoc.exists) throw Exception('Чат не найден');
+
+      final chatData = chatDoc.data()!;
+      final participants = List<String>.from(chatData['participants']);
+      final receiverId = participants.firstWhere((id) => id != senderId);
+
+      await chatRef.collection(_messagesCollection).add({
+        'senderId': senderId,
+        'text': '',
+        'voiceUrl': voiceUrl,
+        'voiceDurationMs': durationMs,
+        'timestamp': FieldValue.serverTimestamp(),
+        'isRead': false,
+      });
+
+      final unread = Map<String, int>.from(chatData['unreadCount'] ?? {});
+      unread[receiverId] = (unread[receiverId] ?? 0) + 1;
+      unread[senderId] = 0;
+
+      await chatRef.update({
+        'lastMessage': '🎤 Голосовое сообщение',
+        'lastMessageTimestamp': FieldValue.serverTimestamp(),
+        'unreadCount': unread,
+      });
+    } catch (e, st) {
+      AppLogger.e(_tag, 'sendVoiceMessage failed', error: e, stackTrace: st);
+      rethrow;
+    }
+  }
+
+  Future<void> sendVideoNote({
+    required String chatId,
+    required String senderId,
+    required String videoUrl,
+    required int durationMs,
+    String? thumbUrl,
+  }) async {
+    try {
+      final chatRef = _db.collection(_chatsCollection).doc(chatId);
+      final chatDoc = await chatRef.get();
+      if (!chatDoc.exists) throw Exception('Чат не найден');
+
+      final chatData = chatDoc.data()!;
+      final participants = List<String>.from(chatData['participants']);
+      final receiverId = participants.firstWhere((id) => id != senderId);
+
+      await chatRef.collection(_messagesCollection).add({
+        'senderId': senderId,
+        'text': '',
+        'videoNoteUrl': videoUrl,
+        'videoNoteDurationMs': durationMs,
+        if (thumbUrl != null) 'videoNoteThumbUrl': thumbUrl,
+        'timestamp': FieldValue.serverTimestamp(),
+        'isRead': false,
+      });
+
+      final unread = Map<String, int>.from(chatData['unreadCount'] ?? {});
+      unread[receiverId] = (unread[receiverId] ?? 0) + 1;
+      unread[senderId] = 0;
+
+      await chatRef.update({
+        'lastMessage': '🎥 Видео-кружок',
+        'lastMessageTimestamp': FieldValue.serverTimestamp(),
+        'unreadCount': unread,
+      });
+    } catch (e, st) {
+      AppLogger.e(_tag, 'sendVideoNote failed', error: e, stackTrace: st);
       rethrow;
     }
   }
@@ -318,15 +743,16 @@ class FirestoreService {
 
       final chatDoc = await chatRef.get();
       if (chatDoc.exists) {
-        final unreadCount = Map<String, int>.from(chatDoc.data()!['unreadCount'] ?? {});
-        unreadCount[userId] = 0;
-        await chatRef.update({'unreadCount': unreadCount});
+        final unread =
+            Map<String, int>.from(chatDoc.data()!['unreadCount'] ?? {});
+        unread[userId] = 0;
+        await chatRef.update({'unreadCount': unread});
       }
-    } catch (e) {
-      print("Ошибка при отметке сообщений как прочитанных: $e");
+    } catch (e, st) {
+      AppLogger.e(_tag, 'markMessagesAsRead failed',
+          error: e, stackTrace: st);
     }
   }
-
 
   Future<List<UserModel>> getAllUsersWithLocation(String currentUserId) async {
     try {
@@ -334,69 +760,21 @@ class FirestoreService {
           .collection(_usersCollection)
           .where('location', isNotEqualTo: null)
           .get();
-
       return querySnapshot.docs
           .map((doc) => UserModel.fromFirestore(doc))
           .where((user) => user.uid != currentUserId)
           .toList();
-    } catch (e) {
-      print("Ошибка при получении пользователей для карты: $e");
+    } catch (e, st) {
+      AppLogger.e(_tag, 'getAllUsersWithLocation failed',
+          error: e, stackTrace: st);
       return [];
     }
   }
+}
 
-  Future<void> updateUserAvatar(String userId, String avatarUrl) async {
-    try {
-      await _db.collection(_usersCollection).doc(userId).update({
-        'avatarUrl': avatarUrl,
-      });
-    } catch (e) {
-      print("Ошибка при обновлении аватарки: $e");
-      rethrow;
-    }
-  }
+class NearbyProfile {
+  final UserModel user;
+  final double distanceKm;
 
-  Future<void> updateUserCoverImage(String userId, String coverUrl) async {
-    try {
-      await _db.collection(_usersCollection).doc(userId).update({
-        'coverImageUrl': coverUrl,
-      });
-    } catch (e) {
-      print("Ошибка при обновлении обложки: $e");
-      rethrow;
-    }
-  }
-
-  Future<void> addPhotoToAlbum(String userId, String photoUrl) async {
-    try {
-      await _db.collection(_usersCollection).doc(userId).update({
-        'photoAlbum': FieldValue.arrayUnion([photoUrl]),
-      });
-    } catch (e) {
-      print("Ошибка при добавлении фото в альбом: $e");
-      rethrow;
-    }
-  }
-
-  Future<void> removePhotoFromAlbum(String userId, String photoUrl) async {
-    try {
-      await _db.collection(_usersCollection).doc(userId).update({
-        'photoAlbum': FieldValue.arrayRemove([photoUrl]),
-      });
-    } catch (e) {
-      print("Ошибка при удалении фото из альбома: $e");
-      rethrow;
-    }
-  }
-
-  Future<void> updateUserAbout(String userId, String about) async {
-    try {
-      await _db.collection(_usersCollection).doc(userId).update({
-        'about': about,
-      });
-    } catch (e) {
-      print("Ошибка при обновлении описания: $e");
-      rethrow;
-    }
-  }
+  NearbyProfile({required this.user, required this.distanceKm});
 }

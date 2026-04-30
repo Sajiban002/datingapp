@@ -1,4 +1,3 @@
-// lib/pages/profile_setup/widgets/location_step_widget.dart
 
 import 'package:flutter/material.dart';
 import 'package:dating_app/constants/colors.dart';
@@ -103,12 +102,10 @@ class _LocationStepWidgetState extends State<LocationStepWidget> {
           _buildStepHeader(),
           const SizedBox(height: 32),
           
-          // GPS карточка
           _buildGPSCard(),
           
           const SizedBox(height: 24),
           
-          // Разделитель
           Row(
             children: [
               Expanded(child: Divider(color: Colors.grey[300])),
@@ -125,12 +122,10 @@ class _LocationStepWidgetState extends State<LocationStepWidget> {
           
           const SizedBox(height: 24),
           
-          // Поле ввода города
           _buildCityTextField(),
           
           const SizedBox(height: 24),
           
-          // Популярные города
           _buildPopularCities(),
         ],
       ),
@@ -148,7 +143,7 @@ class _LocationStepWidgetState extends State<LocationStepWidget> {
             borderRadius: BorderRadius.circular(20),
           ),
           child: Text(
-            '3/4',
+            '3/3',
             style: TextStyle(
               fontSize: 14,
               fontWeight: FontWeight.bold,
@@ -335,6 +330,14 @@ class _LocationStepWidgetState extends State<LocationStepWidget> {
       'Тараз',
       'Павлодар',
       'Усть-Каменогорск',
+      'Атырау',
+      'Актау',
+      'Семей',
+      'Костанай',
+      'Кызылорда',
+      'Уральск',
+      'Петропавловск',
+      'Талдыкорган',
     ];
 
     return Column(

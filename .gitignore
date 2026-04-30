@@ -1,4 +1,4 @@
-# Miscellaneous
+
 *.class
 *.log
 *.pyc
@@ -12,38 +12,87 @@
 .swiftpm/
 migrate_working_dir/
 
-# IntelliJ related
+# --- IDE ---
 *.iml
 *.ipr
 *.iws
 .idea/
-
-# The .vscode folder contains launch configuration and tasks you configure in
-# VS Code which you may wish to be included in version control, so this line
-# is commented out by default.
 #.vscode/
 
-# Flutter/Dart/Pub related
+# --- Flutter / Dart / Pub ---
 **/doc/api/
 **/ios/Flutter/.last_build_id
 .dart_tool/
+.flutter-plugins
 .flutter-plugins-dependencies
 .pub-cache/
 .pub/
 /build/
 /coverage/
+pubspec.lock
 
-# Symbolication related
+# --- Symbolication / Obfuscation ---
 app.*.symbols
-
-# Obfuscation related
 app.*.map.json
 
-# Android Studio will place build artifacts here
+# --- Android build artifacts ---
 /android/app/debug
 /android/app/profile
 /android/app/release
+/android/.gradle/
+/android/captures/
+/android/local.properties
+/android/key.properties
+/android/app/upload-keystore.jks
+
+# --- iOS ---
+/ios/Flutter/App.framework
+/ios/Flutter/Flutter.framework
+/ios/Flutter/Flutter.podspec
+/ios/Flutter/Generated.xcconfig
+/ios/Flutter/ephemeral
+/ios/Flutter/app.flx
+/ios/Flutter/app.zip
+/ios/Flutter/flutter_assets/
+/ios/ServiceDefinitions.json
+/ios/Runner/GeneratedPluginRegistrant.*
+/ios/Pods/
+
+# --- macOS ---
+/macos/Flutter/GeneratedPluginRegistrant.swift
+/macos/Pods/
+
+# =============================================================================
+# КЛЮЧИ И СЕКРЕТЫ — никогда не пушим в публичный репо
+# =============================================================================
+
+# Firebase auto-generated
 lib/firebase_options.dart
 android/app/google-services.json
 ios/Runner/GoogleService-Info.plist
+macos/Runner/GoogleService-Info.plist
+
+# Generic env
 .env
+.env.*
+!.env.example
+
+# Last.fm API key — реальный ключ хранится только локально
+lib/config/lastfm_config.dart
+!lib/config/lastfm_config.example.dart
+
+# Backend — полностью скрываем (мы решили его не публиковать)
+verification_server/
+backend/
+server/
+
+# Сертификаты / ключи подписи
+*.pem
+*.key
+*.p12
+*.jks
+*.keystore
+
+# Локальные заметки
+NOTES.md
+TODO.local.md
