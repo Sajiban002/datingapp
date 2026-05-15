@@ -249,6 +249,40 @@ class ModerationService {
       'createdAt': FieldValue.serverTimestamp(),
       'status': 'pending',
     });
+
+    await _db.collection('notifications').add({
+      'userId': reportedUid,
+      'kind': 'report_received',
+      'title': 'Spark',
+      'body': 'На вас поступила жалоба (${reason.displayName}). '
+          'После 3 жалоб аккаунт будет заблокирован на 48 часов.',
+      'read': false,
+      'createdAt': FieldValue.serverTimestamp(),
+    });
+
+    final pending = await _db
+        .collection(_reports)
+        .where('reportedUid', isEqualTo: reportedUid)
+        .where('status', isEqualTo: 'pending')
+        .get();
+
+    if (pending.docs.length >= 3) {
+      final until = DateTime.now().add(const Duration(days: 2));
+      await _db.collection(_users).doc(reportedUid).update({
+        'bannedUntil': Timestamp.fromDate(until),
+        'banReason': 'Получено 3+ жалоб от пользователей',
+      });
+      await _db.collection('notifications').add({
+        'userId': reportedUid,
+        'kind': 'banned',
+        'title': 'Spark',
+        'body':
+            'Ваш аккаунт заблокирован на 48 часов из-за повторных жалоб.',
+        'read': false,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+    }
+
     AppLogger.i(
         _tag, 'report($reporterUid → $reportedUid, ${reason.raw}) ok');
   }

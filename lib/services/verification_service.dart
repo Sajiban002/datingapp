@@ -45,6 +45,7 @@ class VerificationService {
         'selfieUrl': selfieUrl,
         'documentUrl': documentUrl,
         'documentType': documentType,
+        'mode': 'manual',
         'status': 'pending',
         'submittedAt': now,
       });
@@ -60,6 +61,116 @@ class VerificationService {
       AppLogger.e(_tag, 'Ошибка при отправке заявки',
           error: e, stackTrace: st);
       rethrow;
+    }
+  }
+
+  Future<DateTime> submitAutoRequest({
+    required String userId,
+    required dynamic selfie,
+    required dynamic document,
+    required bool autoCheckPassed,
+    required Map<String, dynamic> autoCheckData,
+    String documentType = 'passport',
+  }) async {
+    try {
+      final selfieUrl =
+          await _storage.uploadVerificationDocument(userId, selfie, 'selfie');
+      final documentUrl = await _storage.uploadVerificationDocument(
+          userId, document, documentType);
+      if (selfieUrl == null || documentUrl == null) {
+        throw Exception('Не удалось загрузить документы');
+      }
+
+      final autoApproveAt = DateTime.now().add(const Duration(minutes: 10));
+
+      await _db.collection(_requestsCollection).doc(userId).set({
+        'userId': userId,
+        'selfieUrl': selfieUrl,
+        'documentUrl': documentUrl,
+        'documentType': documentType,
+        'mode': 'auto',
+        'status': 'autoPending',
+        'autoCheckPassed': autoCheckPassed,
+        'autoCheck': autoCheckData,
+        'autoApproveAt': Timestamp.fromDate(autoApproveAt),
+        'submittedAt': FieldValue.serverTimestamp(),
+      });
+
+      await _db.collection(_usersCollection).doc(userId).update({
+        'verificationStatus': 'autoPending',
+        'isVerified': false,
+        'verificationSubmittedAt': FieldValue.serverTimestamp(),
+        'verificationReviewedAt': null,
+        'verificationNotes': null,
+      });
+
+      return autoApproveAt;
+    } catch (e, st) {
+      AppLogger.e(_tag, 'submitAutoRequest failed', error: e, stackTrace: st);
+      rethrow;
+    }
+  }
+
+  Future<bool> claimAutoApproval(String userId) async {
+    try {
+      final doc =
+          await _db.collection(_requestsCollection).doc(userId).get();
+      if (!doc.exists) return false;
+      final data = doc.data()!;
+      if (data['status'] != 'autoPending') return false;
+      final passed = data['autoCheckPassed'] == true;
+      final tsAt = data['autoApproveAt'];
+      if (tsAt is! Timestamp) return false;
+      final eta = tsAt.toDate();
+      if (DateTime.now().isBefore(eta)) return false;
+
+      if (!passed) {
+        await _db.collection(_requestsCollection).doc(userId).update({
+          'status': 'rejected',
+          'reviewedAt': FieldValue.serverTimestamp(),
+        });
+        await _db.collection(_usersCollection).doc(userId).update({
+          'verificationStatus': 'rejected',
+          'isVerified': false,
+          'verificationNotes':
+              'Авто-проверка не пройдена. Используйте ручную верификацию.',
+          'verificationReviewedAt': FieldValue.serverTimestamp(),
+        });
+        await _db.collection(_notificationsCollection).add({
+          'userId': userId,
+          'kind': 'verification_rejected',
+          'title': 'Spark',
+          'body':
+              'Авто-проверка не прошла. Попробуйте ручную верификацию.',
+          'read': false,
+          'createdAt': FieldValue.serverTimestamp(),
+        });
+        return false;
+      }
+
+      await _db.collection(_requestsCollection).doc(userId).update({
+        'status': 'approved',
+        'reviewedAt': FieldValue.serverTimestamp(),
+      });
+      await _db.collection(_usersCollection).doc(userId).update({
+        'verificationStatus': 'approved',
+        'isVerified': true,
+        'verificationReviewedAt': FieldValue.serverTimestamp(),
+      });
+      await _db.collection(_notificationsCollection).add({
+        'userId': userId,
+        'kind': 'verification_approved',
+        'title': 'Spark',
+        'body':
+            'Авто-верификация пройдена. Синяя галочка добавлена в ваш профиль.',
+        'read': false,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+      return true;
+    } catch (e, st) {
+      AppLogger.e(_tag, 'claimAutoApproval failed',
+          error: e, stackTrace: st);
+      return false;
     }
   }
 

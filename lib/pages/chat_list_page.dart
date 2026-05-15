@@ -29,6 +29,8 @@ class _ChatListPageState extends State<ChatListPage> {
   Set<String> _hiddenUids = const {};
   StreamSubscription<Set<String>>? _hiddenSub;
 
+  int _retryNonce = 0;
+
   @override
   void initState() {
     super.initState();
@@ -172,6 +174,7 @@ class _ChatListPageState extends State<ChatListPage> {
     final secondary = scheme.onSurface.withOpacity(0.65);
     final muted = scheme.onSurface.withOpacity(0.45);
     return StreamBuilder<List<LikeRequestModel>>(
+      key: ValueKey('requests-$_retryNonce'),
       stream: _firestoreService.getIncomingLikeRequestsStream(currentUserId!),
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
@@ -180,21 +183,10 @@ class _ChatListPageState extends State<ChatListPage> {
           );
         }
         if (snapshot.hasError) {
-          return Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(Icons.error_outline, size: 64, color: muted),
-                const SizedBox(height: 16),
-                Text(
-                  'Произошла ошибка',
-                  style: GoogleFonts.poppins(
-                    fontSize: 18,
-                    color: secondary,
-                  ),
-                ),
-              ],
-            ),
+          return _buildErrorView(
+            secondary: secondary,
+            muted: muted,
+            error: snapshot.error,
           );
         }
         if (!snapshot.hasData || snapshot.data!.isEmpty) {
@@ -415,6 +407,7 @@ class _ChatListPageState extends State<ChatListPage> {
     final secondary = scheme.onSurface.withOpacity(0.65);
     final muted = scheme.onSurface.withOpacity(0.45);
     return StreamBuilder<List<ChatModel>>(
+      key: ValueKey('chats-$_retryNonce'),
       stream: _firestoreService.getChatsStream(currentUserId!),
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
@@ -423,21 +416,10 @@ class _ChatListPageState extends State<ChatListPage> {
           );
         }
         if (snapshot.hasError) {
-          return Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(Icons.error_outline, size: 64, color: muted),
-                const SizedBox(height: 16),
-                Text(
-                  'Произошла ошибка',
-                  style: GoogleFonts.poppins(
-                    fontSize: 18,
-                    color: secondary,
-                  ),
-                ),
-              ],
-            ),
+          return _buildErrorView(
+            secondary: secondary,
+            muted: muted,
+            error: snapshot.error,
           );
         }
         if (!snapshot.hasData || snapshot.data!.isEmpty) {
@@ -634,6 +616,60 @@ class _ChatListPageState extends State<ChatListPage> {
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildErrorView({
+    required Color secondary,
+    required Color muted,
+    required Object? error,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final raw = error?.toString() ?? 'Неизвестная ошибка';
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.cloud_off_rounded, size: 56, color: muted),
+            const SizedBox(height: 14),
+            Text(
+              'Не удалось загрузить',
+              style: GoogleFonts.poppins(
+                fontSize: 17,
+                fontWeight: FontWeight.w600,
+                color: scheme.onSurface,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              raw,
+              textAlign: TextAlign.center,
+              maxLines: 4,
+              overflow: TextOverflow.ellipsis,
+              style: GoogleFonts.poppins(
+                fontSize: 12.5,
+                color: secondary,
+                height: 1.35,
+              ),
+            ),
+            const SizedBox(height: 18),
+            FilledButton.tonalIcon(
+              onPressed: () => setState(() => _retryNonce++),
+              icon: const Icon(Icons.refresh_rounded, size: 18),
+              label: const Text('Попробовать ещё раз'),
+              style: FilledButton.styleFrom(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );

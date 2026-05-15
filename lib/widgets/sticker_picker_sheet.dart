@@ -60,14 +60,6 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet>
                     color: scheme.onSurface,
                   ),
                 ),
-                const Spacer(),
-                Text(
-                  'Noto Emoji',
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: scheme.onSurface.withOpacity(0.4),
-                  ),
-                ),
               ],
             ),
           ),

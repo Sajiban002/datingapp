@@ -336,10 +336,6 @@ class _ProfileSetupPageState extends State<ProfileSetupPage>
               Expanded(
                   child:
                       _genderChip('Женский', Icons.female, Gender.female)),
-              const SizedBox(width: 10),
-              Expanded(
-                  child: _genderChip(
-                      'Другое', Icons.circle_outlined, Gender.other)),
             ],
           ),
           const SizedBox(height: 18),

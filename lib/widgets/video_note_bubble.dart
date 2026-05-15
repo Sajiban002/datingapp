@@ -11,7 +11,7 @@ class VideoNoteBubble extends StatefulWidget {
     required this.url,
     this.thumbUrl,
     this.durationMs,
-    this.size = 184,
+    this.size = 140,
     this.isMine = false,
   });
 
@@ -28,12 +28,16 @@ class VideoNoteBubble extends StatefulWidget {
 class _VideoNoteBubbleState extends State<VideoNoteBubble> {
   VideoPlayerController? _controller;
   bool _initializing = false;
-  bool _muted = true;
-  Timer? _ticker;
+  bool _expanded = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _ensureController();
+  }
 
   @override
   void dispose() {
-    _ticker?.cancel();
     _controller?.dispose();
     super.dispose();
   }
@@ -44,7 +48,9 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble> {
     try {
       final c = VideoPlayerController.networkUrl(Uri.parse(widget.url));
       await c.initialize();
-      await c.setVolume(_muted ? 0.0 : 1.0);
+      await c.setLooping(true);
+      await c.setVolume(0.0);
+      await c.play();
       c.addListener(_onTick);
       if (!mounted) {
         c.dispose();
@@ -61,36 +67,18 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble> {
   }
 
   void _onTick() {
-    final c = _controller;
-    if (c == null) return;
-    if (mounted) setState(() {});
-    if (c.value.position >= c.value.duration && c.value.duration > Duration.zero) {
-      c.pause();
-      c.seekTo(Duration.zero);
-    }
-  }
-
-  Future<void> _togglePlay() async {
-    await _ensureController();
-    final c = _controller;
-    if (c == null) return;
-    if (c.value.isPlaying) {
-      await c.pause();
-    } else {
-      if (c.value.position >= c.value.duration) {
-        await c.seekTo(Duration.zero);
-      }
-      await c.play();
-    }
     if (mounted) setState(() {});
   }
 
-  Future<void> _toggleMute() async {
+  Future<void> _toggleExpanded() async {
     final c = _controller;
-    setState(() => _muted = !_muted);
-    if (c != null) {
-      await c.setVolume(_muted ? 0.0 : 1.0);
+    if (c == null) {
+      await _ensureController();
+      return;
     }
+    final next = !_expanded;
+    setState(() => _expanded = next);
+    await c.setVolume(next ? 1.0 : 0.0);
   }
 
   String _formatDuration(Duration d) {
@@ -102,70 +90,60 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble> {
   @override
   Widget build(BuildContext context) {
     final c = _controller;
-    final isPlaying = c?.value.isPlaying ?? false;
     final position = c?.value.position ?? Duration.zero;
     final total = c?.value.duration ??
         Duration(milliseconds: widget.durationMs ?? 0);
     final progress = total.inMilliseconds == 0
         ? 0.0
         : (position.inMilliseconds / total.inMilliseconds).clamp(0.0, 1.0);
+    final small = widget.size;
+    final big = math.min(MediaQuery.of(context).size.width * 0.78, 320.0);
+    final target = _expanded ? big : small;
 
     return GestureDetector(
-      onTap: _togglePlay,
-      onDoubleTap: _toggleMute,
-      child: AspectRatio(
-        aspectRatio: 1.0,
-        child: SizedBox(
-          width: widget.size,
-          height: widget.size,
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              Positioned.fill(
-                child: CustomPaint(
-                  painter: _RingPainter(
-                    progress: progress,
-                    trackColor: Colors.white.withOpacity(0.18),
-                    fillColor: widget.isMine
-                        ? Colors.white
-                        : Theme.of(context).colorScheme.primary,
-                  ),
+      onTap: _toggleExpanded,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 260),
+        curve: Curves.easeOutCubic,
+        width: target,
+        height: target,
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            Positioned.fill(
+              child: CustomPaint(
+                painter: _RingPainter(
+                  progress: progress,
+                  trackColor: Colors.white.withOpacity(0.18),
+                  fillColor: widget.isMine
+                      ? Colors.white
+                      : Theme.of(context).colorScheme.primary,
                 ),
               ),
-              Positioned.fill(
-                child: Padding(
-                  padding: const EdgeInsets.all(6),
-                  child: ClipOval(
-                    child: SizedBox.expand(
-                      child: ColoredBox(
-                        color: Colors.black,
-                        child: c != null && c.value.isInitialized
-                            ? FittedBox(
-                                fit: BoxFit.cover,
-                                clipBehavior: Clip.hardEdge,
-                                child: SizedBox(
-                                  width: c.value.size.width,
-                                  height: c.value.size.height,
-                                  child: VideoPlayer(c),
-                                ),
-                              )
-                            : _buildThumb(),
-                      ),
+            ),
+            Positioned.fill(
+              child: Padding(
+                padding: const EdgeInsets.all(6),
+                child: ClipOval(
+                  child: SizedBox.expand(
+                    child: ColoredBox(
+                      color: Colors.black,
+                      child: c != null && c.value.isInitialized
+                          ? FittedBox(
+                              fit: BoxFit.cover,
+                              clipBehavior: Clip.hardEdge,
+                              child: SizedBox(
+                                width: c.value.size.width,
+                                height: c.value.size.height,
+                                child: VideoPlayer(c),
+                              ),
+                            )
+                          : _buildThumb(),
                     ),
                   ),
                 ),
               ),
-            if (!isPlaying)
-              Container(
-                width: 48,
-                height: 48,
-                decoration: BoxDecoration(
-                  color: Colors.black.withOpacity(0.55),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(Icons.play_arrow_rounded,
-                    color: Colors.white, size: 28),
-              ),
+            ),
             Positioned(
               left: 8,
               bottom: 8,
@@ -178,8 +156,7 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble> {
                 ),
                 child: Text(
                   c != null && c.value.isInitialized
-                      ? _formatDuration(
-                          isPlaying ? position : (total - position))
+                      ? _formatDuration(total - position)
                       : _formatDuration(
                           Duration(milliseconds: widget.durationMs ?? 0)),
                   style: const TextStyle(
@@ -193,26 +170,22 @@ class _VideoNoteBubbleState extends State<VideoNoteBubble> {
             Positioned(
               right: 8,
               bottom: 8,
-              child: GestureDetector(
-                onTap: _toggleMute,
-                child: Container(
-                  padding: const EdgeInsets.all(6),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withOpacity(0.55),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(
-                    _muted
-                        ? Icons.volume_off_rounded
-                        : Icons.volume_up_rounded,
-                    color: Colors.white,
-                    size: 14,
-                  ),
+              child: Container(
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: Colors.black.withOpacity(0.55),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  _expanded
+                      ? Icons.volume_up_rounded
+                      : Icons.volume_off_rounded,
+                  color: Colors.white,
+                  size: 14,
                 ),
               ),
             ),
           ],
-        ),
         ),
       ),
     );

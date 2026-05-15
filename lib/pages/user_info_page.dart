@@ -1,3 +1,4 @@
+import 'dart:async';
 
 import 'package:dating_app/models/friend_request_model.dart';
 import 'package:dating_app/models/user_model.dart';
@@ -19,53 +20,49 @@ class UserInfoPage extends StatefulWidget {
 }
 
 class _UserInfoPageState extends State<UserInfoPage> {
-  final _pageController = PageController();
-  int _photoIndex = 0;
-
-  final _friendsSvc = FriendsService();
   final _firestoreSvc = FirestoreService();
+  final _friendsSvc = FriendsService();
   final _moderationSvc = ModerationService();
 
+  late UserModel _user = widget.user;
   FriendshipState _state = FriendshipState.none;
   bool _busy = false;
 
-  String get _myUid => FirebaseAuth.instance.currentUser?.uid ?? '';
+  StreamSubscription<FriendshipState>? _stateSub;
 
-  List<String> get _photos {
-    final List<String> list = [];
-    if (widget.user.avatarUrl?.isNotEmpty == true) {
-      list.add(widget.user.avatarUrl!);
-    }
-    final album = widget.user.photoAlbum ?? [];
-    for (final url in album) {
-      if (!list.contains(url)) list.add(url);
-    }
-    return list;
-  }
+  String get _myUid => FirebaseAuth.instance.currentUser?.uid ?? '';
 
   @override
   void initState() {
     super.initState();
-    _loadState();
-  }
-
-  Future<void> _loadState() async {
-    if (_myUid.isEmpty) return;
-    try {
-      final s = await _friendsSvc.friendshipState(
-        myUid: _myUid,
-        otherUid: widget.user.uid,
-      );
-      if (!mounted) return;
-      setState(() => _state = s);
-    } catch (_) {}
+    _refreshUser();
+    _listenState();
   }
 
   @override
   void dispose() {
-    _pageController.dispose();
+    _stateSub?.cancel();
     super.dispose();
   }
+
+  Future<void> _refreshUser() async {
+    final fresh = await _firestoreSvc.getUserProfile(widget.user.uid);
+    if (!mounted || fresh == null) return;
+    setState(() => _user = fresh);
+  }
+
+  void _listenState() {
+    if (_myUid.isEmpty) return;
+    _stateSub?.cancel();
+    _stateSub = _friendsSvc
+        .watchFriendshipState(myUid: _myUid, otherUid: widget.user.uid)
+        .listen((s) {
+      if (!mounted) return;
+      setState(() => _state = s);
+    });
+  }
+
+  // ---------- Friendship actions ----------
 
   Future<void> _addFriend() async {
     setState(() => _busy = true);
@@ -118,7 +115,7 @@ class _UserInfoPageState extends State<UserInfoPage> {
             RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
         title: const Text('Удалить из друзей?'),
         content: Text(
-          '${widget.user.name ?? '@${widget.user.usernameLower ?? ''}'} больше не будет в вашем списке.',
+          '${_user.name ?? '@${_user.usernameLower ?? ''}'} больше не будет в вашем списке.',
         ),
         actions: [
           TextButton(
@@ -161,105 +158,86 @@ class _UserInfoPageState extends State<UserInfoPage> {
           builder: (_) => ChatPage(
             chatId: chatId,
             otherUserId: widget.user.uid,
-            otherUserName: widget.user.name ?? '',
-            otherUserAvatar: widget.user.avatarUrl ?? '',
+            otherUserName: _user.name ?? '',
+            otherUserAvatar: _user.avatarUrl ?? '',
           ),
         ),
       );
-    } catch (e) {
+    } catch (_) {
       _toast('Не удалось открыть чат', error: true);
     }
   }
 
-  void _toast(String msg, {bool error = false}) {
-    if (!mounted) return;
-    final scheme = Theme.of(context).colorScheme;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        backgroundColor: error ? scheme.errorContainer : scheme.inverseSurface,
+  // ---------- Moderation actions ----------
+
+  Future<void> _blockUser() async {
+    if (_myUid.isEmpty) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('Заблокировать пользователя?'),
         content: Text(
-          msg,
-          style: TextStyle(
-            color: error ? scheme.onErrorContainer : scheme.onInverseSurface,
-          ),
+          '${_user.name ?? 'Пользователь'} больше не сможет '
+          'видеть вашу анкету и связываться с вами.',
         ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final user = widget.user;
-    final scheme = Theme.of(context).colorScheme;
-    final about = user.about?.trim() ?? '';
-    final username = user.username ?? user.usernameLower ?? '';
-
-    return Scaffold(
-      backgroundColor: scheme.surface,
-      body: CustomScrollView(
-        slivers: [
-          SliverAppBar(
-            pinned: true,
-            expandedHeight: 440,
-            backgroundColor: scheme.surface,
-            surfaceTintColor: scheme.surface,
-            leading: _CircleIconButton(
-              icon: Icons.arrow_back_rounded,
-              onTap: () => Navigator.pop(context),
-            ),
-            actions: [
-              _CircleIconButton(
-                icon: Icons.more_horiz_rounded,
-                onTap: _showActionsSheet,
-              ),
-              const SizedBox(width: 8),
-            ],
-            flexibleSpace: FlexibleSpaceBar(
-              collapseMode: CollapseMode.parallax,
-              background: _buildGallery(scheme),
-            ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Отмена'),
           ),
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 100),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _buildHeader(user, username, scheme),
-                  const SizedBox(height: 16),
-                  _buildActionRow(scheme),
-                  if (about.isNotEmpty) ...[
-                    const SizedBox(height: 24),
-                    _sectionTitle('О себе', scheme),
-                    const SizedBox(height: 8),
-                    Text(
-                      about,
-                      style: TextStyle(
-                        fontSize: 15,
-                        height: 1.5,
-                        color: scheme.onSurface,
-                      ),
-                    ),
-                  ],
-                  if ((user.favoriteAlbums ?? []).isNotEmpty) ...[
-                    const SizedBox(height: 24),
-                    _sectionTitle('Музыка', scheme),
-                    const SizedBox(height: 10),
-                    _buildMusicStrip(user.favoriteAlbums!, scheme),
-                  ],
-                  if (_photos.length > 1) ...[
-                    const SizedBox(height: 24),
-                    _sectionTitle('Фото', scheme),
-                    const SizedBox(height: 10),
-                    _buildPhotoGrid(scheme),
-                  ],
-                ],
-              ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Theme.of(context).colorScheme.error,
             ),
+            child: const Text('Заблокировать'),
           ),
         ],
       ),
     );
+    if (confirmed != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await _moderationSvc.blockUser(
+        myUid: _myUid,
+        otherUid: widget.user.uid,
+      );
+      if (!mounted) return;
+      _toast('Пользователь заблокирован');
+      Navigator.of(context).pop();
+    } catch (e) {
+      if (!mounted) return;
+      _toast('Не удалось заблокировать: $e', error: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _reportUser() async {
+    if (_myUid.isEmpty) return;
+    final reason = await showModalBottomSheet<ReportPick>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (_) => const ReportUserSheet(),
+    );
+    if (reason == null || !mounted) return;
+    try {
+      await _moderationSvc.reportUser(
+        reporterUid: _myUid,
+        reportedUid: widget.user.uid,
+        reason: reason.reason,
+        comment: reason.comment,
+      );
+      if (!mounted) return;
+      _toast('Жалоба отправлена. Спасибо!');
+    } catch (e) {
+      if (!mounted) return;
+      _toast('Не удалось отправить жалобу: $e', error: true);
+    }
   }
 
   void _showActionsSheet() {
@@ -320,245 +298,81 @@ class _UserInfoPageState extends State<UserInfoPage> {
     );
   }
 
-  Future<void> _blockUser() async {
-    if (_myUid.isEmpty) return;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: const Text('Заблокировать пользователя?'),
+  void _toast(String msg, {bool error = false}) {
+    if (!mounted) return;
+    final scheme = Theme.of(context).colorScheme;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: error ? scheme.errorContainer : scheme.inverseSurface,
         content: Text(
-          '${widget.user.name ?? 'Пользователь'} больше не сможет '
-          'видеть вашу анкету и связываться с вами. '
-          'Вы тоже не будете видеть его в ленте, поиске и чатах.',
+          msg,
+          style: TextStyle(
+            color: error ? scheme.onErrorContainer : scheme.onInverseSurface,
+          ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Отмена'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Theme.of(context).colorScheme.error,
-            ),
-            child: const Text('Заблокировать'),
-          ),
-        ],
       ),
     );
-    if (confirmed != true || !mounted) return;
-    setState(() => _busy = true);
-    try {
-      await _moderationSvc.blockUser(
-        myUid: _myUid,
-        otherUid: widget.user.uid,
-      );
-      if (!mounted) return;
-      _toast('Пользователь заблокирован');
-      Navigator.of(context).pop();
-    } catch (e) {
-      if (!mounted) return;
-      _toast('Не удалось заблокировать: $e');
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
   }
 
-  Future<void> _reportUser() async {
-    if (_myUid.isEmpty) return;
-    final reason = await showModalBottomSheet<ReportPick>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Theme.of(context).colorScheme.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (_) => const ReportUserSheet(),
-    );
-    if (reason == null || !mounted) return;
-    try {
-      await _moderationSvc.reportUser(
-        reporterUid: _myUid,
-        reportedUid: widget.user.uid,
-        reason: reason.reason,
-        comment: reason.comment,
-      );
-      if (!mounted) return;
-      _toast('Жалоба отправлена. Спасибо!');
-    } catch (e) {
-      if (!mounted) return;
-      _toast('Не удалось отправить жалобу: $e');
-    }
-  }
+  // ---------- Build ----------
 
-  Widget _sectionTitle(String text, ColorScheme scheme) => Text(
-        text,
-        style: TextStyle(
-          fontSize: 16,
-          fontWeight: FontWeight.w600,
-          color: scheme.onSurface,
-        ),
-      );
-
-  Widget _buildGallery(ColorScheme scheme) {
-    if (_photos.isEmpty) {
-      return Container(
-        color: scheme.surfaceContainerHighest,
-        child: Center(
-          child: Icon(Icons.person_rounded,
-              size: 96, color: scheme.onSurface.withOpacity(0.3)),
-        ),
-      );
-    }
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        PageView.builder(
-          controller: _pageController,
-          itemCount: _photos.length,
-          onPageChanged: (i) => setState(() => _photoIndex = i),
-          itemBuilder: (_, i) => Image.network(
-            _photos[i],
-            fit: BoxFit.cover,
-            errorBuilder: (_, __, ___) =>
-                Container(color: scheme.surfaceContainerHighest),
-          ),
-        ),
-        DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                Colors.transparent,
-                Colors.black.withOpacity(0.3),
-              ],
-              stops: const [0.6, 1.0],
-            ),
-          ),
-        ),
-        if (_photos.length > 1)
-          Positioned(
-            top: 16,
-            left: 12,
-            right: 12,
-            child: Row(
-              children: List.generate(_photos.length, (i) {
-                final active = i == _photoIndex;
-                return Expanded(
-                  child: Container(
-                    height: 3,
-                    margin: const EdgeInsets.symmetric(horizontal: 2),
-                    decoration: BoxDecoration(
-                      color: active
-                          ? Colors.white
-                          : Colors.white.withOpacity(0.4),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                );
-              }),
-            ),
-          ),
-      ],
-    );
-  }
-
-  Widget _buildHeader(UserModel user, String username, ColorScheme scheme) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return DefaultTabController(
+      length: 3,
+      child: Scaffold(
+        backgroundColor: scheme.surface,
+        body: Column(
           children: [
-            Flexible(
-              child: Text(
-                user.nameAndAge,
-                style: TextStyle(
-                  fontSize: 26,
-                  fontWeight: FontWeight.w700,
-                  color: scheme.onSurface,
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-            const SizedBox(width: 6),
-            if (user.hasVerificationBadge)
-              Icon(Icons.verified_rounded,
-                  color: scheme.primary, size: 22),
-          ],
-        ),
-        if (username.isNotEmpty) ...[
-          const SizedBox(height: 4),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            decoration: BoxDecoration(
-              color: scheme.primary.withOpacity(0.10),
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
+            Stack(
               children: [
-                Icon(Icons.alternate_email_rounded,
-                    size: 13, color: scheme.primary),
-                const SizedBox(width: 4),
-                Text(
-                  username,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                    color: scheme.primary,
+                _ProfileHeader(user: _user),
+                Positioned(
+                  top: MediaQuery.of(context).padding.top + 4,
+                  left: 4,
+                  child: _RoundIcon(
+                    icon: Icons.arrow_back_rounded,
+                    onTap: () => Navigator.pop(context),
+                  ),
+                ),
+                Positioned(
+                  top: MediaQuery.of(context).padding.top + 4,
+                  right: 4,
+                  child: _RoundIcon(
+                    icon: Icons.more_horiz_rounded,
+                    onTap: _showActionsSheet,
                   ),
                 ),
               ],
             ),
-          ),
-        ],
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            if (user.city?.isNotEmpty == true) ...[
-              Icon(Icons.location_on_outlined,
-                  size: 16, color: scheme.onSurface.withOpacity(0.55)),
-              const SizedBox(width: 4),
-              Flexible(
-                child: Text(
-                  user.city!,
-                  style: TextStyle(
-                    fontSize: 14,
-                    color: scheme.onSurface.withOpacity(0.7),
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                ),
+            if (_state != FriendshipState.self)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                child: _buildActionRow(scheme),
               ),
-              const SizedBox(width: 10),
-              Container(
-                width: 3,
-                height: 3,
-                decoration: BoxDecoration(
-                  color: scheme.onSurface.withOpacity(0.3),
-                  shape: BoxShape.circle,
-                ),
+            const _ProfileTabBar(),
+            Expanded(
+              child: TabBarView(
+                children: [
+                  _AboutTab(user: _user),
+                  _PhotoAlbumTab(user: _user),
+                  _MusicTab(user: _user),
+                ],
               ),
-              const SizedBox(width: 10),
-            ],
-            _VerificationBadge(isVerified: user.hasVerificationBadge),
+            ),
           ],
         ),
-      ],
+      ),
     );
   }
 
   Widget _buildActionRow(ColorScheme scheme) {
-    if (_state == FriendshipState.self) {
-      return const SizedBox.shrink();
-    }
     return Row(
       children: [
         Expanded(child: _buildPrimaryAction(scheme)),
         const SizedBox(width: 10),
-        _SecondaryButton(
+        _SecondaryAction(
           icon: Icons.chat_bubble_outline_rounded,
           onTap: _state == FriendshipState.friends ? _openChat : null,
         ),
@@ -568,22 +382,13 @@ class _UserInfoPageState extends State<UserInfoPage> {
 
   Widget _buildPrimaryAction(ColorScheme scheme) {
     if (_busy) {
-      return ElevatedButton(
+      return _PrimaryButton(
+        icon: Icons.hourglass_top_rounded,
+        label: '…',
+        colorBg: scheme.primary,
+        colorFg: scheme.onPrimary,
         onPressed: null,
-        style: ElevatedButton.styleFrom(
-          backgroundColor: scheme.primary,
-          foregroundColor: scheme.onPrimary,
-          padding: const EdgeInsets.symmetric(vertical: 14),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-          ),
-        ),
-        child: const SizedBox(
-          width: 18,
-          height: 18,
-          child: CircularProgressIndicator(
-              strokeWidth: 2, color: Colors.white),
-        ),
+        isLoading: true,
       );
     }
     switch (_state) {
@@ -592,7 +397,7 @@ class _UserInfoPageState extends State<UserInfoPage> {
       case FriendshipState.friends:
         return _PrimaryButton(
           icon: Icons.check_rounded,
-          label: 'Друзья',
+          label: 'Вы друзья',
           colorBg: scheme.primary.withOpacity(0.12),
           colorFg: scheme.primary,
           onPressed: _showActionsSheet,
@@ -623,47 +428,347 @@ class _UserInfoPageState extends State<UserInfoPage> {
         );
     }
   }
+}
 
-  Widget _buildPhotoGrid(ColorScheme scheme) {
-    return GridView.builder(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 3,
-        crossAxisSpacing: 6,
-        mainAxisSpacing: 6,
+// ============================================================
+// Header
+// ============================================================
+
+class _ProfileHeader extends StatelessWidget {
+  const _ProfileHeader({required this.user});
+  final UserModel user;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    const double avatarBoxSize = 108;
+    const double bannerVerticalPadding = 28;
+    const double bannerHeight =
+        avatarBoxSize + 2 * bannerVerticalPadding;
+    const double gapBelowBanner = 14;
+    final topInset = MediaQuery.of(context).padding.top;
+
+    final hasCover =
+        user.coverImageUrl != null && user.coverImageUrl!.isNotEmpty;
+
+    return Container(
+      width: double.infinity,
+      color: scheme.surface,
+      child: Column(
+        children: [
+          Container(
+            height: bannerHeight + topInset,
+            width: double.infinity,
+            padding: EdgeInsets.only(top: topInset),
+            decoration: BoxDecoration(
+              image: hasCover
+                  ? DecorationImage(
+                      image: NetworkImage(user.coverImageUrl!),
+                      fit: BoxFit.cover,
+                      onError: (_, __) {},
+                    )
+                  : null,
+              gradient: hasCover
+                  ? null
+                  : LinearGradient(
+                      colors: [
+                        scheme.primary,
+                        scheme.primary.withOpacity(0.78),
+                      ],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                    ),
+            ),
+            alignment: Alignment.center,
+            child: _CenterAvatar(user: user),
+          ),
+          const SizedBox(height: gapBelowBanner),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Flexible(
+                child: Text(
+                  user.nameAndAge,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                    color: scheme.onSurface,
+                  ),
+                ),
+              ),
+              if (user.hasVerificationBadge) ...[
+                const SizedBox(width: 6),
+                Icon(Icons.verified_rounded,
+                    color: scheme.primary, size: 20),
+              ],
+            ],
+          ),
+          const SizedBox(height: 4),
+          _UsernameChip(user: user),
+          if (user.city?.isNotEmpty == true) ...[
+            const SizedBox(height: 4),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(Icons.location_on_rounded,
+                    color: scheme.onSurface.withOpacity(0.5), size: 15),
+                const SizedBox(width: 3),
+                Flexible(
+                  child: Text(
+                    user.city!,
+                    style: TextStyle(
+                      color: scheme.onSurface.withOpacity(0.7),
+                      fontSize: 13.5,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 12),
+        ],
       ),
-      itemCount: _photos.length,
-      itemBuilder: (_, i) => GestureDetector(
-        onTap: () => _openViewer(i),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(10),
-          child: Image.network(
-            _photos[i],
-            fit: BoxFit.cover,
-            errorBuilder: (_, __, ___) =>
-                Container(color: scheme.surfaceContainerHighest),
+    );
+  }
+}
+
+class _CenterAvatar extends StatelessWidget {
+  const _CenterAvatar({required this.user});
+  final UserModel user;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final hasAvatar =
+        user.avatarUrl != null && user.avatarUrl!.isNotEmpty;
+    const double avatarSize = 96;
+
+    return Container(
+      width: avatarSize,
+      height: avatarSize,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: scheme.surfaceContainerHighest,
+        border: Border.all(color: scheme.surface, width: 4),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.08),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
+        image: hasAvatar
+            ? DecorationImage(
+                image: NetworkImage(user.avatarUrl!),
+                fit: BoxFit.cover,
+              )
+            : null,
+      ),
+      child: hasAvatar
+          ? null
+          : Icon(
+              Icons.person_rounded,
+              color: scheme.onSurface.withOpacity(0.4),
+              size: 44,
+            ),
+    );
+  }
+}
+
+class _UsernameChip extends StatelessWidget {
+  const _UsernameChip({required this.user});
+  final UserModel user;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final username = user.username ?? user.usernameLower ?? '';
+    if (username.isEmpty) return const SizedBox.shrink();
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: scheme.primary.withOpacity(0.10),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.alternate_email_rounded,
+              size: 13, color: scheme.primary),
+          const SizedBox(width: 4),
+          Text(
+            username,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: scheme.primary,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RoundIcon extends StatelessWidget {
+  const _RoundIcon({required this.icon, required this.onTap});
+  final IconData icon;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.all(8),
+      child: Material(
+        color: Colors.black.withOpacity(0.35),
+        shape: const CircleBorder(),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onTap,
+          child: SizedBox(
+            width: 36,
+            height: 36,
+            child: Icon(icon, color: Colors.white, size: 20),
           ),
         ),
       ),
     );
   }
+}
 
-  Widget _buildMusicStrip(List<FavoriteAlbum> albums, ColorScheme scheme) {
-    return SizedBox(
-      height: 168,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: EdgeInsets.zero,
-        itemCount: albums.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 10),
-        itemBuilder: (_, i) =>
-            _MusicStripTile(album: albums[i], scheme: scheme),
+// ============================================================
+// Tab bar
+// ============================================================
+
+class _ProfileTabBar extends StatelessWidget implements PreferredSizeWidget {
+  const _ProfileTabBar();
+
+  @override
+  Size get preferredSize => const Size.fromHeight(48);
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      color: scheme.surface,
+      child: TabBar(
+        indicatorColor: scheme.primary,
+        indicatorWeight: 2.5,
+        labelColor: scheme.onSurface,
+        unselectedLabelColor: scheme.onSurface.withOpacity(0.5),
+        labelStyle:
+            const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+        tabs: const [
+          Tab(text: 'О себе'),
+          Tab(text: 'Фотоальбом'),
+          Tab(text: 'Музыка'),
+        ],
       ),
     );
   }
+}
 
-  void _openViewer(int startIndex) {
+// ============================================================
+// Tabs
+// ============================================================
+
+class _AboutTab extends StatelessWidget {
+  const _AboutTab({required this.user});
+  final UserModel user;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final about = (user.about ?? '').trim();
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 80),
+      children: [
+        _SectionCard(
+          title: 'О себе',
+          icon: Icons.info_outline_rounded,
+          child: Text(
+            about.isEmpty
+                ? 'Этот пользователь пока ничего не рассказал.'
+                : about,
+            style: TextStyle(
+              fontSize: 15,
+              height: 1.5,
+              color: about.isEmpty
+                  ? scheme.onSurface.withOpacity(0.55)
+                  : scheme.onSurface,
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        _VerificationCard(user: user),
+      ],
+    );
+  }
+}
+
+class _PhotoAlbumTab extends StatelessWidget {
+  const _PhotoAlbumTab({required this.user});
+  final UserModel user;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final photos = user.photoAlbum ?? const <String>[];
+
+    if (photos.isEmpty) {
+      return _EmptyTab(
+        icon: Icons.photo_library_outlined,
+        title: 'Альбом пуст',
+        subtitle: 'Пользователь пока не добавил фотографии.',
+      );
+    }
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 80),
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              'Фотоальбом',
+              style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w600,
+                  color: scheme.onSurface),
+            ),
+            Text(
+              '${photos.length}',
+              style: TextStyle(
+                  fontSize: 14,
+                  color: scheme.onSurface.withOpacity(0.65)),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        GridView.builder(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 3,
+            crossAxisSpacing: 8,
+            mainAxisSpacing: 8,
+            childAspectRatio: 1,
+          ),
+          itemCount: photos.length,
+          itemBuilder: (context, i) => _PhotoTile(
+            url: photos[i],
+            onTap: () => _openViewer(context, photos, i),
+          ),
+        ),
+      ],
+    );
+  }
+
+  void _openViewer(BuildContext context, List<String> photos, int startIndex) {
     final controller = PageController(initialPage: startIndex);
     showDialog(
       context: context,
@@ -672,10 +777,10 @@ class _UserInfoPageState extends State<UserInfoPage> {
         children: [
           PageView.builder(
             controller: controller,
-            itemCount: _photos.length,
+            itemCount: photos.length,
             itemBuilder: (_, i) => Center(
               child: InteractiveViewer(
-                child: Image.network(_photos[i], fit: BoxFit.contain),
+                child: Image.network(photos[i], fit: BoxFit.contain),
               ),
             ),
           ),
@@ -693,6 +798,331 @@ class _UserInfoPageState extends State<UserInfoPage> {
   }
 }
 
+class _PhotoTile extends StatelessWidget {
+  const _PhotoTile({required this.url, required this.onTap});
+  final String url;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return GestureDetector(
+      onTap: onTap,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(12),
+        child: Image.network(
+          url,
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) =>
+              Container(color: scheme.surfaceContainerHighest),
+        ),
+      ),
+    );
+  }
+}
+
+class _MusicTab extends StatelessWidget {
+  const _MusicTab({required this.user});
+  final UserModel user;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final albums = user.favoriteAlbums ?? const <FavoriteAlbum>[];
+
+    if (albums.isEmpty) {
+      return _EmptyTab(
+        icon: Icons.library_music_outlined,
+        title: 'Музыка не указана',
+        subtitle: 'Пользователь пока не добавил любимые альбомы.',
+      );
+    }
+
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 80),
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              'Любимая музыка',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w600,
+                color: scheme.onSurface,
+              ),
+            ),
+            Text(
+              '${albums.length}',
+              style: TextStyle(
+                fontSize: 14,
+                color: scheme.onSurface.withOpacity(0.65),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        GridView.builder(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 2,
+            crossAxisSpacing: 12,
+            mainAxisSpacing: 12,
+            childAspectRatio: 0.78,
+          ),
+          itemCount: albums.length,
+          itemBuilder: (context, i) => _AlbumTile(album: albums[i]),
+        ),
+      ],
+    );
+  }
+}
+
+class _AlbumTile extends StatelessWidget {
+  const _AlbumTile({required this.album});
+  final FavoriteAlbum album;
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(14),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (album.imageUrl != null && album.imageUrl!.isNotEmpty)
+            Image.network(
+              album.imageUrl!,
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => _fallback(),
+            )
+          else
+            _fallback(),
+          Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Colors.transparent,
+                    Colors.black.withOpacity(0.65),
+                  ],
+                  stops: const [0.55, 1.0],
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            left: 10,
+            right: 10,
+            bottom: 10,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  album.name,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                    height: 1.2,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  album.artist,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: Colors.white.withOpacity(0.85),
+                    fontSize: 11.5,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _fallback() {
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF4A4A55), Color(0xFF1E1E24)],
+        ),
+      ),
+      alignment: Alignment.center,
+      child: const Icon(Icons.album_rounded,
+          color: Colors.white54, size: 44),
+    );
+  }
+}
+
+class _EmptyTab extends StatelessWidget {
+  const _EmptyTab({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+  });
+  final IconData icon;
+  final String title;
+  final String subtitle;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 32),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, size: 56, color: scheme.onSurface.withOpacity(0.25)),
+            const SizedBox(height: 14),
+            Text(
+              title,
+              style: TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w700,
+                color: scheme.onSurface,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              subtitle,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 13.5,
+                color: scheme.onSurface.withOpacity(0.6),
+                height: 1.4,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ============================================================
+// Section cards
+// ============================================================
+
+class _SectionCard extends StatelessWidget {
+  const _SectionCard({
+    required this.title,
+    required this.child,
+    this.icon,
+  });
+  final String title;
+  final IconData? icon;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: scheme.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Theme.of(context).dividerColor),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              if (icon != null) ...[
+                Icon(icon, size: 16, color: scheme.onSurface.withOpacity(0.65)),
+                const SizedBox(width: 6),
+              ],
+              Text(
+                title,
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: scheme.onSurface,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          child,
+        ],
+      ),
+    );
+  }
+}
+
+class _VerificationCard extends StatelessWidget {
+  const _VerificationCard({required this.user});
+  final UserModel user;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final verified = user.hasVerificationBadge;
+    final color = verified ? AppColors.success : scheme.onSurface.withOpacity(0.5);
+    final icon = verified ? Icons.verified_rounded : Icons.shield_outlined;
+    final title = verified ? 'Профиль верифицирован' : 'Не верифицирован';
+    final subtitle = verified
+        ? 'Личность пользователя подтверждена'
+        : 'Пользователь не прошёл верификацию';
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: scheme.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Theme.of(context).dividerColor),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: color.withOpacity(0.12),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(icon, color: color),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title,
+                    style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: scheme.onSurface)),
+                const SizedBox(height: 2),
+                Text(subtitle,
+                    style: TextStyle(
+                        fontSize: 13,
+                        color: scheme.onSurface.withOpacity(0.65))),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ============================================================
+// Buttons
+// ============================================================
+
 class _PrimaryButton extends StatelessWidget {
   const _PrimaryButton({
     required this.icon,
@@ -700,18 +1130,29 @@ class _PrimaryButton extends StatelessWidget {
     required this.colorBg,
     required this.colorFg,
     required this.onPressed,
+    this.isLoading = false,
   });
   final IconData icon;
   final String label;
   final Color colorBg;
   final Color colorFg;
   final VoidCallback? onPressed;
+  final bool isLoading;
 
   @override
   Widget build(BuildContext context) {
     return ElevatedButton.icon(
       onPressed: onPressed,
-      icon: Icon(icon, size: 18, color: colorFg),
+      icon: isLoading
+          ? SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: colorFg,
+              ),
+            )
+          : Icon(icon, size: 18, color: colorFg),
       label: Text(
         label,
         style: TextStyle(
@@ -733,8 +1174,8 @@ class _PrimaryButton extends StatelessWidget {
   }
 }
 
-class _SecondaryButton extends StatelessWidget {
-  const _SecondaryButton({required this.icon, required this.onTap});
+class _SecondaryAction extends StatelessWidget {
+  const _SecondaryAction({required this.icon, required this.onTap});
   final IconData icon;
   final VoidCallback? onTap;
 
@@ -756,162 +1197,6 @@ class _SecondaryButton extends StatelessWidget {
             child: Icon(icon, color: scheme.onSurface, size: 22),
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _CircleIconButton extends StatelessWidget {
-  const _CircleIconButton({required this.icon, required this.onTap});
-  final IconData icon;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.all(8),
-      child: Material(
-        color: Colors.white,
-        shape: const CircleBorder(),
-        child: InkWell(
-          customBorder: const CircleBorder(),
-          onTap: onTap,
-          child: SizedBox(
-            width: 36,
-            height: 36,
-            child: Icon(icon, color: AppColors.textPrimary, size: 20),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _MusicStripTile extends StatelessWidget {
-  const _MusicStripTile({required this.album, required this.scheme});
-  final FavoriteAlbum album;
-  final ColorScheme scheme;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: 124,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(12),
-            child: SizedBox(
-              width: 124,
-              height: 124,
-              child: album.imageUrl == null || album.imageUrl!.isEmpty
-                  ? _fallback(album)
-                  : Image.network(
-                      album.imageUrl!,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => _fallback(album),
-                      loadingBuilder: (_, child, progress) {
-                        if (progress == null) return child;
-                        return Container(
-                          color: scheme.surfaceContainerHighest,
-                          alignment: Alignment.center,
-                          child: SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: scheme.primary,
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            album.name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              color: scheme.onSurface,
-            ),
-          ),
-          Text(
-            album.artist,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 12,
-              color: scheme.onSurface.withOpacity(0.7),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _fallback(FavoriteAlbum a) {
-    final hash = a.artist.codeUnits.fold<int>(0, (p, c) => p + c);
-    final palette = <List<Color>>[
-      [const Color(0xFFFFE29F), const Color(0xFFFFA99F)],
-      [const Color(0xFFB5FFFC), const Color(0xFF6A93FF)],
-      [const Color(0xFFE0C3FC), const Color(0xFF8EC5FC)],
-      [const Color(0xFFFBC2EB), const Color(0xFFA6C1EE)],
-      [const Color(0xFFD4FC79), const Color(0xFF96E6A1)],
-      [const Color(0xFFFFDEE9), const Color(0xFFB5FFFC)],
-    ];
-    final colors = palette[hash % palette.length];
-    return Container(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: colors,
-        ),
-      ),
-      alignment: Alignment.center,
-      child: const Icon(Icons.album_outlined,
-          color: Colors.white, size: 36),
-    );
-  }
-}
-
-class _VerificationBadge extends StatelessWidget {
-  const _VerificationBadge({required this.isVerified});
-  final bool isVerified;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final color = isVerified ? AppColors.success : scheme.onSurface.withOpacity(0.5);
-    final label = isVerified ? 'Верифицирован' : 'Не верифицирован';
-    final icon =
-        isVerified ? Icons.verified_rounded : Icons.shield_outlined;
-    return Container(
-      padding:
-          const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: color.withOpacity(0.08),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: color.withOpacity(0.3)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 12, color: color),
-          const SizedBox(width: 4),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w500,
-              color: color,
-            ),
-          ),
-        ],
       ),
     );
   }

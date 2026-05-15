@@ -179,23 +179,23 @@ class AppTheme {
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: surface,
+        fillColor: surfaceAlt,
         contentPadding:
             const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(14),
           borderSide: BorderSide(color: border, width: 1),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(14),
           borderSide: BorderSide(color: border, width: 1),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-          borderSide: BorderSide(color: textPrimary, width: 1),
+          borderRadius: BorderRadius.circular(14),
+          borderSide: BorderSide(color: brand, width: 1.4),
         ),
         errorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(14),
           borderSide: BorderSide(color: colorScheme.error, width: 1),
         ),
         hintStyle: GoogleFonts.inter(
@@ -264,17 +264,17 @@ class AppShadows {
 
   static List<BoxShadow> card = [
     BoxShadow(
-      color: Colors.black.withOpacity(0.04),
-      blurRadius: 16,
-      offset: const Offset(0, 6),
+      color: const Color(0xFF1B1A1F).withOpacity(0.05),
+      blurRadius: 18,
+      offset: const Offset(0, 8),
     ),
   ];
 
   static List<BoxShadow> soft = [
     BoxShadow(
-      color: Colors.black.withOpacity(0.06),
-      blurRadius: 24,
-      offset: const Offset(0, 10),
+      color: const Color(0xFF1B1A1F).withOpacity(0.07),
+      blurRadius: 28,
+      offset: const Offset(0, 12),
     ),
   ];
 }

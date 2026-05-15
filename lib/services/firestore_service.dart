@@ -187,22 +187,30 @@ class FirestoreService {
       final hidden =
           await ModerationService().fetchHiddenUids(currentUserId);
 
-      Query<Map<String, dynamic>> q = _db
-          .collection(_usersCollection)
-          .where('isProfileComplete', isEqualTo: true);
+      Query<Map<String, dynamic>> q = _db.collection(_usersCollection);
       if (verifiedOnly) {
         q = q.where('isVerified', isEqualTo: true);
       }
       if (gender != null) {
         q = q.where('gender', isEqualTo: gender);
       }
-      final usersSnapshot = await q.limit(50).get();
+      final usersSnapshot = await q.limit(150).get();
 
       final profiles = <UserModel>[];
       for (final doc in usersSnapshot.docs) {
         if (doc.id == currentUserId) continue;
         if (swipedUserIds.contains(doc.id)) continue;
         if (hidden.contains(doc.id)) continue;
+
+        final data = doc.data();
+        final name = (data['name'] as String?)?.trim() ?? '';
+        if (name.isEmpty) continue;
+
+        if (data['bannedUntil'] is Timestamp) {
+          final until = (data['bannedUntil'] as Timestamp).toDate();
+          if (until.isAfter(DateTime.now())) continue;
+        }
+
         profiles.add(UserModel.fromFirestore(doc));
       }
 
@@ -361,7 +369,6 @@ class FirestoreService {
         .collection(_likeRequestsCollection)
         .where('receiverId', isEqualTo: receiverId)
         .where('status', isEqualTo: 'pending')
-        .orderBy('timestamp', descending: true)
         .snapshots()
         .asyncMap((snapshot) async {
       final requests = <LikeRequestModel>[];
@@ -381,6 +388,7 @@ class FirestoreService {
               error: e, stackTrace: st);
         }
       }
+      requests.sort((a, b) => b.timestamp.compareTo(a.timestamp));
       return requests;
     }).handleError((e, st) {
       AppLogger.w(_tag, 'incomingLikeRequests error: $e');
@@ -481,11 +489,14 @@ class FirestoreService {
     return _db
         .collection(_chatsCollection)
         .where('participants', arrayContains: userId)
-        .orderBy('lastMessageTimestamp', descending: true)
         .snapshots()
-        .map((snapshot) =>
-            snapshot.docs.map((doc) => ChatModel.fromFirestore(doc)).toList())
-        .handleError((e, st) {
+        .map((snapshot) {
+      final chats = snapshot.docs.map(ChatModel.fromFirestore).toList();
+      chats.sort(
+        (a, b) => b.lastMessageTimestamp.compareTo(a.lastMessageTimestamp),
+      );
+      return chats;
+    }).handleError((e, st) {
       AppLogger.w(_tag, 'chats stream error: $e');
     }, test: _isPermissionError);
   }

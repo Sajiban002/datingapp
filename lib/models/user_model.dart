@@ -1,13 +1,15 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 enum Gender { male, female, other }
-enum VerificationStatus { pending, approved, rejected, notSubmitted }
+enum VerificationStatus { pending, autoPending, approved, rejected, notSubmitted }
 
 extension VerificationStatusExtension on VerificationStatus {
   String get displayName {
     switch (this) {
       case VerificationStatus.pending:
         return 'На рассмотрении';
+      case VerificationStatus.autoPending:
+        return 'Авто-проверка';
       case VerificationStatus.approved:
         return 'Подтверждён';
       case VerificationStatus.rejected:
@@ -21,6 +23,8 @@ extension VerificationStatusExtension on VerificationStatus {
     switch (this) {
       case VerificationStatus.pending:
         return '⏳';
+      case VerificationStatus.autoPending:
+        return '⚡';
       case VerificationStatus.approved:
         return '✅';
       case VerificationStatus.rejected:

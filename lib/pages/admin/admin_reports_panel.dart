@@ -83,19 +83,34 @@ class _AdminReportsPanelState extends State<AdminReportsPanel> {
       stream: _moderation.watchReports(status: _selectedFilter),
       builder: (context, snap) {
         if (snap.hasError) {
+          // Не вываливаем сырой стек/URL Firestore — это пугает и не помогает.
+          // Чаще всего это «нет composite-индекса» сразу после деплоя:
+          // подсказываем человеку, а в консоль роняем подробности.
+          // ignore: avoid_print
+          print('[AdminReportsPanel] stream error: ${snap.error}');
           return Center(
             child: Padding(
               padding: const EdgeInsets.all(24),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.error_outline_rounded,
+                children: const [
+                  Icon(Icons.error_outline_rounded,
                       color: AppColors.error, size: 36),
-                  const SizedBox(height: 8),
+                  SizedBox(height: 10),
                   Text(
-                    'Ошибка: ${snap.error}',
+                    'Не удалось загрузить жалобы',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: AppColors.textPrimary,
+                    ),
+                  ),
+                  SizedBox(height: 4),
+                  Text(
+                    'Попробуйте обновить страницу позже.',
                     textAlign: TextAlign.center,
-                    style: const TextStyle(color: AppColors.textSecondary),
+                    style:
+                        TextStyle(fontSize: 13, color: AppColors.textSecondary),
                   ),
                 ],
               ),

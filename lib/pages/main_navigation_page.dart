@@ -217,8 +217,14 @@ class _MainNavigationPageState extends State<MainNavigationPage> {
 
   @override
   Widget build(BuildContext context) {
+    // IndexedStack держит все страницы живыми и просто переключает
+    // видимый слой. Это убирает «мигание»/перезагрузку списков и
+    // переподключение стримов при переключении вкладок.
     return Scaffold(
-      body: _pages.elementAt(_selectedIndex),
+      body: IndexedStack(
+        index: _selectedIndex,
+        children: _pages,
+      ),
       bottomNavigationBar: _CustomBottomNavBar(
         selectedIndex: _selectedIndex,
         onItemTapped: _onItemTapped,

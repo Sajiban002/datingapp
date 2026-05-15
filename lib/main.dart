@@ -4,6 +4,7 @@ import 'package:dating_app/pages/onboarding_intro_page.dart';
 import 'package:dating_app/firebase_options.dart';
 import 'package:dating_app/theme/app_theme.dart';
 import 'package:dating_app/theme/theme_controller.dart';
+import 'package:dating_app/theme/theme_reveal_scope.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 
@@ -35,6 +36,11 @@ class SparkApp extends StatelessWidget {
           theme: AppTheme.light(),
           darkTheme: AppTheme.dark(),
           themeMode: themeController.mode,
+          builder: (context, child) {
+            return ThemeRevealScope(
+              child: child ?? const SizedBox.shrink(),
+            );
+          },
           home: const _AppRoot(),
         );
       },
@@ -42,13 +48,21 @@ class SparkApp extends StatelessWidget {
   }
 }
 
-class _AppRoot extends StatelessWidget {
+class _AppRoot extends StatefulWidget {
   const _AppRoot();
+
+  @override
+  State<_AppRoot> createState() => _AppRootState();
+}
+
+class _AppRootState extends State<_AppRoot> {
+  late final Future<bool> _onboardingSeenFuture =
+      OnboardingIntroPage.hasSeen();
 
   @override
   Widget build(BuildContext context) {
     return FutureBuilder<bool>(
-      future: OnboardingIntroPage.hasSeen(),
+      future: _onboardingSeenFuture,
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) {
           return const Scaffold(

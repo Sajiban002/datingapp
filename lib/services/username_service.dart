@@ -120,18 +120,44 @@ class UsernameService {
     final p = normalize(prefix).toLowerCase();
     if (p.isEmpty) return const [];
 
-    final end = '$p\uf8ff';
-    final snap = await _db
-        .collection(_users)
-        .orderBy('usernameLower')
-        .startAt([p])
-        .endAt([end])
-        .limit(limit)
-        .get();
+    final all = await _db.collection(_users).limit(300).get();
+    AppLogger.i(_tag, 'searchByUsername("$p") scan ${all.docs.length}');
 
-    final all = snap.docs.map(UserModel.fromFirestore).toList();
-    if (excludeUids == null || excludeUids.isEmpty) return all;
-    return all.where((u) => !excludeUids.contains(u.uid)).toList();
+    final list = <UserModel>[];
+    for (final d in all.docs) {
+      final data = d.data();
+      final name = ((data['name'] as String?) ?? '').toLowerCase();
+      final username = ((data['username'] as String?) ?? '').toLowerCase();
+      final ulow = ((data['usernameLower'] as String?) ?? '').toLowerCase();
+      final hits =
+          name.contains(p) || username.contains(p) || ulow.contains(p);
+      if (!hits) continue;
+      if (excludeUids != null && excludeUids.contains(d.id)) continue;
+      list.add(UserModel.fromFirestore(d));
+    }
+
+    if (list.isEmpty) {
+      try {
+        final exact = await findByExactUsername(p);
+        if (exact != null &&
+            !(excludeUids?.contains(exact.uid) ?? false)) {
+          list.add(exact);
+        }
+      } catch (_) {}
+    }
+
+    list.sort((a, b) {
+      final aUl = (a.usernameLower ?? a.username ?? a.name ?? '').toLowerCase();
+      final bUl = (b.usernameLower ?? b.username ?? b.name ?? '').toLowerCase();
+      final aStarts = aUl.startsWith(p) ? 0 : 1;
+      final bStarts = bUl.startsWith(p) ? 0 : 1;
+      if (aStarts != bStarts) return aStarts.compareTo(bStarts);
+      return aUl.compareTo(bUl);
+    });
+
+    AppLogger.i(_tag, 'searchByUsername("$p") matched ${list.length}');
+    if (list.length > limit) return list.sublist(0, limit);
+    return list;
   }
 
   Future<UserModel?> findByExactUsername(String username) async {

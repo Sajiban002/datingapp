@@ -43,7 +43,7 @@ class _HomePageState extends State<HomePage> {
 
   HomeMode _mode = HomeMode.friends;
   GenderFilter _gender = GenderFilter.all;
-  double _radiusKm = 5.0;
+  double _radiusKm = 5.0; // допустимый диапазон 2…10 км
 
   List<UserModel> _users = [];
   final Map<String, double> _distanceByUid = {};
@@ -125,7 +125,7 @@ class _HomePageState extends State<HomePage> {
       );
       if (!mounted) return;
       setState(() {
-        _users = users.isNotEmpty ? users : _getFakeUsers();
+        _users = users;
         _isLoading = false;
       });
     } else {
@@ -164,7 +164,7 @@ class _HomePageState extends State<HomePage> {
         return;
       }
 
-      final searchRadius = _radiusKm.clamp(0.1, 50.0);
+      final searchRadius = _radiusKm.clamp(2.0, 10.0);
       final nearby = await _firestoreService.getNearbyProfiles(
         currentUserId,
         myLat: myLat,
@@ -473,18 +473,16 @@ class _HomePageState extends State<HomePage> {
                   size: 18, color: scheme.onSurface.withOpacity(0.6)),
               const SizedBox(width: 6),
               Text(
-                'Радиус: ${_radiusKm.toStringAsFixed(_radiusKm < 10 ? 1 : 0)} км',
+                'Радиус: ${_radiusKm.toStringAsFixed(0)} км',
                 style: Theme.of(context).textTheme.bodyMedium,
               ),
               const Spacer(),
               Text(
-                _radiusKm < 2
-                    ? 'очень близко'
-                    : _radiusKm < 5
-                        ? 'рядом'
-                        : _radiusKm < 8
-                            ? 'в городе'
-                            : 'по городу',
+                _radiusKm <= 3
+                    ? 'рядом'
+                    : _radiusKm <= 6
+                        ? 'в районе'
+                        : 'по городу',
                 style: TextStyle(
                   color: scheme.onSurface.withOpacity(0.5),
                   fontSize: 12,
@@ -499,10 +497,10 @@ class _HomePageState extends State<HomePage> {
             ),
             child: Slider(
               value: _radiusKm,
-              min: 0.5,
+              min: 2,
               max: 10,
-              divisions: 19,
-              label: '${_radiusKm.toStringAsFixed(1)} км',
+              divisions: 8,
+              label: '${_radiusKm.toStringAsFixed(0)} км',
               onChanged: (v) => setState(() => _radiusKm = v),
               onChangeEnd: (_) => _loadUsers(),
             ),
@@ -568,7 +566,7 @@ class _HomePageState extends State<HomePage> {
               const SizedBox(height: 20),
               Text(
                 _mode == HomeMode.nearby
-                    ? 'Никого в радиусе ${_radiusKm.toStringAsFixed(1)} км'
+                    ? 'Никого в радиусе ${_radiusKm.toStringAsFixed(0)} км'
                     : _verifiedOnly
                         ? 'Нет верифицированных'
                         : 'Анкеты закончились',
@@ -628,7 +626,7 @@ class _HomePageState extends State<HomePage> {
                   left: 16,
                   child: _DistanceBadge(
                     distanceKm: distanceKm,
-                    clampedTo2km: _radiusKm < 2,
+                    clampedTo2km: _radiusKm <= 2,
                   ),
                 ),
             ],

@@ -1,5 +1,5 @@
 
-import 'package:flutter/foundation.dart' show kIsWeb, kDebugMode;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:geolocator/geolocator.dart';
 import 'package:geocoding/geocoding.dart';
 
@@ -35,12 +35,9 @@ class LocationData {
 class LocationService {
   Future<bool> isLocationServiceEnabled() async {
     try {
-      if (kIsWeb) {
-        return true;
-      }
+      if (kIsWeb) return true;
       return await Geolocator.isLocationServiceEnabled();
-    } catch (e) {
-      debugPrint('❌ Error checking location service: $e');
+    } catch (_) {
       return false;
     }
   }
@@ -51,147 +48,104 @@ class LocationService {
         return LocationPermissionResult.granted;
       }
 
-      bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
       if (!serviceEnabled) {
-        debugPrint('⚠️ Location services disabled');
         return LocationPermissionResult.serviceDisabled;
       }
 
-      LocationPermission permission = await Geolocator.checkPermission();
-      debugPrint('📍 Current permission: $permission');
-      
+      var permission = await Geolocator.checkPermission();
       if (permission == LocationPermission.denied) {
-        debugPrint('🔔 Requesting permission...');
         permission = await Geolocator.requestPermission();
-        debugPrint('📍 Permission result: $permission');
-        
         if (permission == LocationPermission.denied) {
           return LocationPermissionResult.denied;
         }
       }
-
       if (permission == LocationPermission.deniedForever) {
         return LocationPermissionResult.deniedForever;
       }
-
       return LocationPermissionResult.granted;
-    } catch (e) {
-      debugPrint('❌ Error requesting permission: $e');
+    } catch (_) {
       return LocationPermissionResult.error;
     }
   }
 
   Future<LocationData?> getCurrentLocation() async {
     try {
-      debugPrint('🌍 Getting current location...');
-      
       final permissionResult = await requestPermission();
       if (permissionResult != LocationPermissionResult.granted) {
         throw LocationException(permissionResult.message);
       }
 
-      Position position;
-      
+      final Position position;
       if (kIsWeb) {
-        debugPrint('🌐 Getting location for WEB...');
         position = await Geolocator.getCurrentPosition(
           desiredAccuracy: LocationAccuracy.medium,
           timeLimit: const Duration(seconds: 15),
         ).timeout(
           const Duration(seconds: 15),
-          onTimeout: () {
-            debugPrint('⏱️ Location timeout on web');
-            throw LocationException('Время ожидания геолокации истекло');
-          },
+          onTimeout: () =>
+              throw LocationException('Время ожидания геолокации истекло'),
         );
       } else {
-        debugPrint('📱 Getting location for MOBILE...');
         position = await Geolocator.getCurrentPosition(
           desiredAccuracy: LocationAccuracy.high,
           timeLimit: const Duration(seconds: 10),
         );
       }
 
-      debugPrint('✅ Position obtained: ${position.latitude}, ${position.longitude}');
-
-      String city = 'Неизвестно';
-      String country = 'Казахстан';
-
+      var city = 'Неизвестно';
+      var country = 'Казахстан';
       try {
-        debugPrint('🏙️ Getting address from coordinates...');
-        
         final placemarks = await placemarkFromCoordinates(
           position.latitude,
           position.longitude,
         ).timeout(
           const Duration(seconds: 10),
-          onTimeout: () {
-            debugPrint('⏱️ Geocoding timeout');
-            return <Placemark>[];
-          },
+          onTimeout: () => <Placemark>[],
         );
-
         if (placemarks.isNotEmpty) {
-          final place = placemarks.first;
-          debugPrint('📍 Placemark: ${place.toJson()}');
-          
-          city = place.locality ?? 
-                 place.subAdministrativeArea ?? 
-                 place.administrativeArea ?? 
-                 'Неизвестно';
-          country = place.country ?? 'Казахстан';
-          
-          debugPrint('🏙️ City: $city, Country: $country');
-        } else {
-          debugPrint('⚠️ No placemarks found');
+          final p = placemarks.first;
+          city = p.locality ??
+              p.subAdministrativeArea ??
+              p.administrativeArea ??
+              'Неизвестно';
+          country = p.country ?? 'Казахстан';
         }
-      } catch (e) {
-        debugPrint('⚠️ Geocoding error (using coordinates only): $e');
-      }
+      } catch (_) {}
 
-      final locationData = LocationData(
+      return LocationData(
         latitude: position.latitude,
         longitude: position.longitude,
         city: city,
         country: country,
       );
-
-      debugPrint('✅ Location data created: ${locationData.toString()}');
-      return locationData;
-      
     } catch (e) {
-      debugPrint('❌ Error getting location: $e');
-      if (e is LocationException) {
-        rethrow;
-      }
-      throw LocationException('Не удалось определить местоположение: ${e.toString()}');
+      if (e is LocationException) rethrow;
+      throw LocationException('Не удалось определить местоположение: $e');
     }
   }
 
-  Future<LocationData?> getLocationFromCoordinates(double latitude, double longitude) async {
+  Future<LocationData?> getLocationFromCoordinates(
+      double latitude, double longitude) async {
     try {
       final placemarks = await placemarkFromCoordinates(latitude, longitude);
-      
-      String city = 'Неизвестно';
-      String country = 'Казахстан';
-
+      var city = 'Неизвестно';
+      var country = 'Казахстан';
       if (placemarks.isNotEmpty) {
-        final place = placemarks.first;
-        city = place.locality ?? 
-               place.subAdministrativeArea ?? 
-               place.administrativeArea ?? 
-               'Неизвестно';
-        country = place.country ?? 'Казахстан';
+        final p = placemarks.first;
+        city = p.locality ??
+            p.subAdministrativeArea ??
+            p.administrativeArea ??
+            'Неизвестно';
+        country = p.country ?? 'Казахстан';
       }
-
       return LocationData(
         latitude: latitude,
         longitude: longitude,
         city: city,
         country: country,
       );
-    } catch (e) {
-      debugPrint('❌ Error getting location from coordinates: $e');
+    } catch (_) {
       return null;
     }
   }
@@ -231,10 +185,4 @@ class LocationException implements Exception {
 
   @override
   String toString() => message;
-}
-
-void debugPrint(String message) {
-  if (kDebugMode) {
-    print(message);
-  }
 }

@@ -33,6 +33,7 @@ class _RoomChatPageState extends State<RoomChatPage> {
   bool _uploadingVoice = false;
   bool _uploadingVideoNote = false;
   bool _hasText = false;
+  bool _kicked = false;
 
   @override
   void initState() {
@@ -240,14 +241,40 @@ class _RoomChatPageState extends State<RoomChatPage> {
         final room = snap.data;
         final theme = roomThemeById(room?.theme);
 
+        if (snap.hasData &&
+            room != null &&
+            !room.participants.contains(widget.me.uid) &&
+            !_kicked) {
+          _kicked = true;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            final route = ModalRoute.of(context);
+            if (route != null && route.isCurrent) {
+              Navigator.of(context).pop();
+            }
+          });
+        }
+        if (snap.connectionState == ConnectionState.active &&
+            room == null &&
+            !_kicked) {
+          _kicked = true;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted) return;
+            final route = ModalRoute.of(context);
+            if (route != null && route.isCurrent) {
+              Navigator.of(context).pop();
+            }
+          });
+        }
+
         return Scaffold(
           backgroundColor: theme.background,
           appBar: _buildAppBar(room, theme),
           body: SafeArea(
             child: Column(
               children: [
-                Expanded(child: _buildMessages(theme)),
-                _buildComposer(theme),
+                Expanded(child: _buildMessages(theme, room)),
+                _buildComposer(theme, room),
               ],
             ),
           ),
@@ -354,11 +381,47 @@ class _RoomChatPageState extends State<RoomChatPage> {
     );
   }
 
-  Widget _buildMessages(RoomTheme theme) {
+  Future<void> _confirmDeleteRoomMessage(String messageId) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('Удалить сообщение?'),
+        content: const Text('Сообщение исчезнет у всех в комнате.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Отмена'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: TextButton.styleFrom(foregroundColor: AppColors.error),
+            child: const Text('Удалить'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await _rooms.deleteMessage(
+        roomId: widget.roomId,
+        messageId: messageId,
+        currentUserId: widget.me.uid,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Не удалось удалить: $e')),
+      );
+    }
+  }
+
+  Widget _buildMessages(RoomTheme theme, RoomModel? room) {
+    final isCreator = room?.createdBy == widget.me.uid;
     return StreamBuilder<List<RoomMessage>>(
       stream: _rooms.watchMessages(widget.roomId),
       builder: (context, snap) {
-        final messages = snap.data ?? [];
+        final messages =
+            (snap.data ?? []).where((m) => !m.deleted).toList();
         if (messages.isEmpty) {
           return Center(
             child: Text(
@@ -402,12 +465,15 @@ class _RoomChatPageState extends State<RoomChatPage> {
               widgets.add(_SystemBubble(text: m.text, theme: theme));
             } else {
               final isMine = m.authorId == widget.me.uid;
+              final canDelete = !m.deleted && (isMine || isCreator);
               widgets.add(_MessageBubble(
                 message: m,
                 isMine: isMine,
                 theme: theme,
                 showAuthor: !isMine && !groupedWithPrev,
                 showAvatar: !isMine && !groupedWithPrev,
+                onLongPress:
+                    canDelete ? () => _confirmDeleteRoomMessage(m.id) : null,
               ));
             }
             return Column(
@@ -423,7 +489,25 @@ class _RoomChatPageState extends State<RoomChatPage> {
   bool _sameDay(DateTime a, DateTime b) =>
       a.year == b.year && a.month == b.month && a.day == b.day;
 
-  Widget _buildComposer(RoomTheme theme) {
+  Widget _buildComposer(RoomTheme theme, RoomModel? room) {
+    if (room != null && !room.participants.contains(widget.me.uid)) {
+      return Container(
+        padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 16),
+        decoration: BoxDecoration(
+          color: theme.composerBg,
+          border: Border(top: BorderSide(color: theme.border)),
+        ),
+        alignment: Alignment.center,
+        child: Text(
+          'Вас удалили из комнаты — писать нельзя',
+          style: TextStyle(
+            fontSize: 13,
+            color: theme.subtleText,
+            fontStyle: FontStyle.italic,
+          ),
+        ),
+      );
+    }
     final inputBg = theme.isDark ? theme.surfaceCard : Colors.white;
     return Container(
       padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
@@ -656,6 +740,7 @@ class _MessageBubble extends StatelessWidget {
     required this.theme,
     required this.showAuthor,
     required this.showAvatar,
+    this.onLongPress,
   });
 
   final RoomMessage message;
@@ -663,6 +748,7 @@ class _MessageBubble extends StatelessWidget {
   final RoomTheme theme;
   final bool showAuthor;
   final bool showAvatar;
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -711,6 +797,7 @@ class _MessageBubble extends StatelessWidget {
         thumbUrl: message.videoNoteThumbUrl,
         durationMs: message.videoNoteDurationMs,
         isMine: isMine,
+        size: 140,
       );
       return Padding(
         padding: EdgeInsets.only(
@@ -774,7 +861,10 @@ class _MessageBubble extends StatelessWidget {
       ),
     );
 
-    return Padding(
+    return GestureDetector(
+      onLongPress: onLongPress,
+      behavior: HitTestBehavior.opaque,
+      child: Padding(
       padding: EdgeInsets.only(
         top: showAuthor ? 8 : 2,
         bottom: 2,
@@ -824,6 +914,7 @@ class _MessageBubble extends StatelessWidget {
             ),
           ),
         ],
+      ),
       ),
     );
   }

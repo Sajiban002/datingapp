@@ -1,4 +1,6 @@
 
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dating_app/models/friend_request_model.dart';
 import 'package:dating_app/models/user_model.dart';
@@ -257,26 +259,60 @@ class FriendsService {
   Stream<FriendshipState> watchFriendshipState({
     required String myUid,
     required String otherUid,
-  }) async* {
+  }) {
     if (myUid == otherUid) {
-      yield FriendshipState.self;
-      return;
+      return Stream<FriendshipState>.value(FriendshipState.self);
     }
-    final friendStream = _db
-        .collection(_users)
-        .doc(myUid)
-        .collection(_friendsSub)
-        .doc(otherUid)
-        .snapshots();
+    final controller = StreamController<FriendshipState>.broadcast();
+    FriendshipState? lastEmitted;
+    bool computing = false;
+    bool pending = false;
 
-    await for (final f in friendStream) {
-      if (f.exists) {
-        yield FriendshipState.friends;
-        continue;
+    Future<void> recompute() async {
+      if (computing) {
+        pending = true;
+        return;
       }
-      final state =
-          await friendshipState(myUid: myUid, otherUid: otherUid);
-      yield state;
+      computing = true;
+      try {
+        final s = await friendshipState(myUid: myUid, otherUid: otherUid);
+        if (controller.isClosed) return;
+        if (s != lastEmitted) {
+          lastEmitted = s;
+          controller.add(s);
+        }
+      } catch (e) {
+        AppLogger.w(_tag, 'watchFriendshipState recompute: $e');
+      } finally {
+        computing = false;
+        if (pending) {
+          pending = false;
+          unawaited(recompute());
+        }
+      }
     }
+
+    final outId = FriendRequest.idFor(fromUid: myUid, toUid: otherUid);
+    final inId = FriendRequest.idFor(fromUid: otherUid, toUid: myUid);
+    final subs = <StreamSubscription>[
+      _db
+          .collection(_users)
+          .doc(myUid)
+          .collection(_friendsSub)
+          .doc(otherUid)
+          .snapshots()
+          .listen((_) => recompute()),
+      _db.collection(_requests).doc(outId).snapshots().listen((_) => recompute()),
+      _db.collection(_requests).doc(inId).snapshots().listen((_) => recompute()),
+    ];
+
+    controller.onCancel = () async {
+      for (final s in subs) {
+        await s.cancel();
+      }
+    };
+    unawaited(recompute());
+
+    return controller.stream;
   }
 }

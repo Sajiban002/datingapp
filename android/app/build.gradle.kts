@@ -7,7 +7,6 @@ plugins {
     id("dev.flutter.flutter-gradle-plugin")
 }
 
-// Этот блок кода считывает версии из local.properties
 val localProperties = Properties()
 val localPropertiesFile = rootProject.file("local.properties")
 if (localPropertiesFile.exists()) {
@@ -19,12 +18,10 @@ val flutterVersionName: String = localProperties.getProperty("flutter.versionNam
 
 android {
     namespace = "com.example.dating_app"
-    // ИСПРАВЛЕНО: Убираем .get(), так как переменные уже доступны напрямую
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
-        // Эта настройка решает предупреждение об устаревшей Java 8
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -39,7 +36,6 @@ android {
 
     defaultConfig {
         applicationId = "com.example.dating_app"
-        // ИСПРАВЛЕНО: Убираем .get() здесь тоже
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutterVersionCode.toInt()
@@ -48,12 +44,8 @@ android {
 
     buildTypes {
         getByName("release") {
-            // TODO: Add your own signing config for the release build.
-            // signingConfig = signingConfigs.getByName("debug")
-            
             isMinifyEnabled = false
             isShrinkResources = false
-
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -67,5 +59,5 @@ flutter {
 }
 
 dependencies {
-    // Ваши зависимости...
+
 }

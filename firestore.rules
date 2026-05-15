@@ -96,11 +96,16 @@ service cloud.firestore {
     }
 
     match /users/{userId}/friends/{friendUid} {
-      // Свой список друзей и список друзей собеседника видит любой
-      // авторизованный (для отображения «вы друзья»). Писать может
-      // владелец документа или его друг (взаимная синхронизация).
       allow read:  if isSignedIn();
       allow write: if isUser(userId) || isUser(friendUid);
+    }
+
+    match /users/{userId}/swipes/{swipedUid} {
+      allow read, write: if isUser(userId);
+    }
+
+    match /users/{userId}/likes/{likedUid} {
+      allow read, write: if isUser(userId);
     }
 
     // --------------------------- звонки ----------------------------

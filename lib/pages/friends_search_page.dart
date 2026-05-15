@@ -32,8 +32,12 @@ class _FriendsSearchPageState extends State<FriendsSearchPage>
   bool _searching = false;
   List<UserModel> _results = const [];
   String? _error;
+  int _runId = 0;
 
   final Map<String, FriendshipState> _stateCache = {};
+
+  UserModel? _me;
+  Future<UserModel?>? _meFuture;
 
   late final TabController _tab = TabController(length: 3, vsync: this);
 
@@ -43,11 +47,66 @@ class _FriendsSearchPageState extends State<FriendsSearchPage>
   void initState() {
     super.initState();
     _searchCtrl.addListener(_onTextChanged);
+    _loadSuggestions();
+    _primeMyProfile();
+  }
+
+  Future<void> _openProfile(UserModel u) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => UserInfoPage(user: u)),
+    );
+    if (_myUid.isEmpty || !mounted) return;
+    try {
+      final s = await _friendsSvc.friendshipState(
+        myUid: _myUid,
+        otherUid: u.uid,
+      );
+      if (!mounted) return;
+      setState(() => _stateCache[u.uid] = s);
+    } catch (_) {}
+  }
+
+  void _primeMyProfile() {
+    if (_myUid.isEmpty) return;
+    _meFuture = _firestoreSvc.getUserProfile(_myUid).then((u) {
+      _me = u;
+      return u;
+    }).catchError((_) => null);
+  }
+
+  Future<void> _loadSuggestions() async {
+    if (_myUid.isEmpty) return;
+    final myId = ++_runId;
+    if (!mounted) return;
+    setState(() {
+      _searching = true;
+      _error = null;
+    });
+    try {
+      final hidden = await _moderationSvc.fetchHiddenUids(_myUid);
+      final all = await _firestoreSvc.getProfilesForSwipe(_myUid);
+      if (!mounted || myId != _runId) return;
+      final filtered = all
+          .where((u) => u.uid != _myUid && !hidden.contains(u.uid))
+          .toList();
+      setState(() {
+        _results = filtered;
+        _searching = false;
+      });
+    } catch (e) {
+      if (!mounted || myId != _runId) return;
+      setState(() {
+        _searching = false;
+        _error = 'Не удалось загрузить пользователей. Попробуйте позже.';
+      });
+    }
   }
 
   @override
   void dispose() {
     _debounce?.cancel();
+    _searchCtrl.removeListener(_onTextChanged);
     _searchCtrl.dispose();
     _tab.dispose();
     super.dispose();
@@ -56,9 +115,16 @@ class _FriendsSearchPageState extends State<FriendsSearchPage>
   void _onTextChanged() {
     final raw = _searchCtrl.text;
     final q = UsernameService.normalize(raw).toLowerCase();
+    if (q.isEmpty && _query.isNotEmpty) {
+      _debounce?.cancel();
+      setState(() => _query = '');
+      _loadSuggestions();
+      return;
+    }
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 280), () {
       if (!mounted) return;
+      if (q == _query) return; // ничего не изменилось
       setState(() => _query = q);
       _runSearch(q);
     });
@@ -66,13 +132,11 @@ class _FriendsSearchPageState extends State<FriendsSearchPage>
 
   Future<void> _runSearch(String q) async {
     if (q.isEmpty) {
-      setState(() {
-        _results = const [];
-        _searching = false;
-        _error = null;
-      });
+      _loadSuggestions();
       return;
     }
+    final myId = ++_runId;
+    if (!mounted) return;
     setState(() {
       _searching = true;
       _error = null;
@@ -86,7 +150,7 @@ class _FriendsSearchPageState extends State<FriendsSearchPage>
         limit: 25,
         excludeUids: hidden,
       );
-      if (!mounted) return;
+      if (!mounted || myId != _runId) return;
       final filtered = res.where((u) => u.uid != _myUid).toList();
       setState(() {
         _results = filtered;
@@ -102,35 +166,48 @@ class _FriendsSearchPageState extends State<FriendsSearchPage>
         }).catchError((_) {});
       }
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || myId != _runId) return;
       setState(() {
         _searching = false;
-        _error = e.toString();
+        _error = 'Не удалось выполнить поиск. Попробуйте позже.';
       });
     }
   }
 
   Future<void> _sendRequest(UserModel other) async {
     final scheme = Theme.of(context).colorScheme;
+
+    final previousState = _stateCache[other.uid];
+    setState(
+        () => _stateCache[other.uid] = FriendshipState.outgoingPending);
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(
+      SnackBar(
+        duration: const Duration(seconds: 2),
+        backgroundColor: scheme.inverseSurface,
+        content: Text(
+          'Заявка отправлена',
+          style: TextStyle(color: scheme.onInverseSurface),
+        ),
+      ),
+    );
+
     try {
-      final me = await _firestoreSvc.getUserProfile(_myUid);
+      final me = _me ?? await (_meFuture ?? _firestoreSvc.getUserProfile(_myUid));
+      _me = me;
       if (me == null) throw StateError('Профиль не найден');
       await _friendsSvc.sendRequest(me: me, toUid: other.uid);
-      if (!mounted) return;
-      setState(
-          () => _stateCache[other.uid] = FriendshipState.outgoingPending);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          backgroundColor: scheme.inverseSurface,
-          content: Text(
-            'Заявка отправлена',
-            style: TextStyle(color: scheme.onInverseSurface),
-          ),
-        ),
-      );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      setState(() {
+        if (previousState != null) {
+          _stateCache[other.uid] = previousState;
+        } else {
+          _stateCache.remove(other.uid);
+        }
+      });
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
         SnackBar(
           backgroundColor: scheme.errorContainer,
           content: Text(
@@ -200,29 +277,30 @@ class _FriendsSearchPageState extends State<FriendsSearchPage>
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-          child: TextField(
-            controller: _searchCtrl,
-            autofocus: true,
-            decoration: InputDecoration(
-              hintText: 'Введите ник, например abc123_',
-              prefixIcon: Icon(Icons.alternate_email_rounded,
-                  color: scheme.onSurface.withOpacity(0.5)),
-              suffixIcon: _searchCtrl.text.isEmpty
-                  ? null
-                  : IconButton(
-                      icon: const Icon(Icons.close_rounded),
-                      onPressed: () {
-                        _searchCtrl.clear();
-                      },
-                    ),
-              filled: true,
-              fillColor: scheme.surfaceContainerHighest,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-                borderSide: BorderSide.none,
+          child: ValueListenableBuilder<TextEditingValue>(
+            valueListenable: _searchCtrl,
+            builder: (_, value, __) => TextField(
+              controller: _searchCtrl,
+              autofocus: true,
+              decoration: InputDecoration(
+                hintText: 'Введите ник, например abc123_',
+                prefixIcon: Icon(Icons.alternate_email_rounded,
+                    color: scheme.onSurface.withOpacity(0.5)),
+                suffixIcon: value.text.isEmpty
+                    ? null
+                    : IconButton(
+                        icon: const Icon(Icons.close_rounded),
+                        onPressed: _searchCtrl.clear,
+                      ),
+                filled: true,
+                fillColor: scheme.surfaceContainerHighest,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: BorderSide.none,
+                ),
+                contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 12, vertical: 14),
               ),
-              contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 12, vertical: 14),
             ),
           ),
         ),
@@ -232,18 +310,18 @@ class _FriendsSearchPageState extends State<FriendsSearchPage>
   }
 
   Widget _buildSearchBody(ColorScheme scheme) {
-    if (_query.isEmpty) {
+    if (_searching) {
+      return Center(
+        child: CircularProgressIndicator(color: scheme.primary),
+      );
+    }
+    if (_query.isEmpty && _results.isEmpty) {
       return _emptyState(
         scheme,
         icon: Icons.search_rounded,
         title: 'Найти по нику',
         subtitle:
             'У каждого пользователя есть уникальный @ник — введите его, чтобы найти друга и отправить заявку.',
-      );
-    }
-    if (_searching) {
-      return Center(
-        child: CircularProgressIndicator(color: scheme.primary),
       );
     }
     if (_error != null) {
@@ -272,10 +350,7 @@ class _FriendsSearchPageState extends State<FriendsSearchPage>
           user: u,
           state: _stateCache[u.uid] ?? FriendshipState.none,
           highlightPrefix: _query,
-          onOpenProfile: () => Navigator.push(
-            context,
-            MaterialPageRoute(builder: (_) => UserInfoPage(user: u)),
-          ),
+          onOpenProfile: () => _openProfile(u),
           onAdd: () => _sendRequest(u),
           onCancel: () => _cancelOutgoing(u),
           onAccept: () => _accept(u),
@@ -533,15 +608,11 @@ class _UserResultTile extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
           child: Row(
             children: [
-              CircleAvatar(
+              _SafeAvatar(
+                url: hasAvatar ? user.avatarUrl : null,
                 radius: 24,
-                backgroundColor: scheme.primary.withOpacity(0.12),
-                backgroundImage:
-                    hasAvatar ? NetworkImage(user.avatarUrl!) : null,
-                child: hasAvatar
-                    ? null
-                    : Icon(Icons.person_rounded,
-                        color: scheme.primary, size: 22),
+                bg: scheme.primary.withOpacity(0.12),
+                fg: scheme.primary,
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -650,21 +721,27 @@ class _ActionButton extends StatelessWidget {
           ),
         );
       case FriendshipState.outgoingPending:
-        return OutlinedButton(
-          onPressed: onCancel,
-          style: OutlinedButton.styleFrom(
-            padding:
-                const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            side: BorderSide(color: scheme.outline),
+        return Tooltip(
+          message: 'Отменить заявку',
+          waitDuration: const Duration(milliseconds: 400),
+          child: Material(
+            color: Colors.transparent,
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10),
+              side: BorderSide(color: scheme.outline),
+              borderRadius: BorderRadius.circular(12),
             ),
-          ),
-          child: Text(
-            'Отменить',
-            style: TextStyle(
-              fontSize: 12.5,
-              color: scheme.onSurface,
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: onCancel,
+              child: SizedBox(
+                width: 40,
+                height: 40,
+                child: Icon(
+                  Icons.close_rounded,
+                  color: scheme.onSurface.withOpacity(0.7),
+                  size: 20,
+                ),
+              ),
             ),
           ),
         );
@@ -677,6 +754,8 @@ class _ActionButton extends StatelessWidget {
             padding:
                 const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             elevation: 0,
+            minimumSize: Size.zero,
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(10),
             ),
@@ -685,22 +764,24 @@ class _ActionButton extends StatelessWidget {
               style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
         );
       case FriendshipState.none:
-        return ElevatedButton.icon(
-          onPressed: onAdd,
-          icon: const Icon(Icons.person_add_alt_1_rounded, size: 16),
-          label: const Text('Добавить'),
-          style: ElevatedButton.styleFrom(
-            backgroundColor: scheme.primary,
-            foregroundColor: scheme.onPrimary,
-            padding:
-                const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            elevation: 0,
-            textStyle: const TextStyle(
-              fontSize: 12.5,
-              fontWeight: FontWeight.w600,
-            ),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10),
+        return Tooltip(
+          message: 'Добавить в друзья',
+          waitDuration: const Duration(milliseconds: 400),
+          child: Material(
+            color: scheme.primary,
+            borderRadius: BorderRadius.circular(12),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: onAdd,
+              child: SizedBox(
+                width: 40,
+                height: 40,
+                child: Icon(
+                  Icons.person_add_alt_1_rounded,
+                  color: scheme.onPrimary,
+                  size: 20,
+                ),
+              ),
             ),
           ),
         );
@@ -737,15 +818,11 @@ class _FriendTile extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(12, 12, 8, 12),
           child: Row(
             children: [
-              CircleAvatar(
+              _SafeAvatar(
+                url: hasAvatar ? user.avatarUrl : null,
                 radius: 24,
-                backgroundColor: scheme.primary.withOpacity(0.12),
-                backgroundImage:
-                    hasAvatar ? NetworkImage(user.avatarUrl!) : null,
-                child: hasAvatar
-                    ? null
-                    : Icon(Icons.person_rounded,
-                        color: scheme.primary, size: 22),
+                bg: scheme.primary.withOpacity(0.12),
+                fg: scheme.primary,
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -847,15 +924,11 @@ class _IncomingRequestTile extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
       child: Row(
         children: [
-          CircleAvatar(
+          _SafeAvatar(
+            url: hasAvatar ? request.fromAvatarUrl : null,
             radius: 24,
-            backgroundColor: scheme.primary.withOpacity(0.12),
-            backgroundImage:
-                hasAvatar ? NetworkImage(request.fromAvatarUrl!) : null,
-            child: hasAvatar
-                ? null
-                : Icon(Icons.person_rounded,
-                    color: scheme.primary, size: 22),
+            bg: scheme.primary.withOpacity(0.12),
+            fg: scheme.primary,
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -900,6 +973,8 @@ class _IncomingRequestTile extends StatelessWidget {
               padding:
                   const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
               elevation: 0,
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(10),
               ),
@@ -913,6 +988,44 @@ class _IncomingRequestTile extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _SafeAvatar extends StatelessWidget {
+  const _SafeAvatar({
+    required this.url,
+    required this.radius,
+    required this.bg,
+    required this.fg,
+  });
+  final String? url;
+  final double radius;
+  final Color bg;
+  final Color fg;
+
+  @override
+  Widget build(BuildContext context) {
+    final size = radius * 2;
+    final fallback = Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(color: bg, shape: BoxShape.circle),
+      alignment: Alignment.center,
+      child: Icon(Icons.person_rounded, color: fg, size: radius * 0.9),
+    );
+    if (url == null || url!.isEmpty) return fallback;
+    return ClipOval(
+      child: SizedBox(
+        width: size,
+        height: size,
+        child: Image.network(
+          url!,
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => fallback,
+          loadingBuilder: (ctx, child, p) => p == null ? child : fallback,
+        ),
       ),
     );
   }

@@ -1,9 +1,10 @@
 
 import 'dart:math' as math;
 
+import 'package:dating_app/theme/theme_reveal_scope.dart';
 import 'package:flutter/material.dart';
 
-class SunMoonToggle extends StatelessWidget {
+class SunMoonToggle extends StatefulWidget {
   const SunMoonToggle({
     super.key,
     required this.isDark,
@@ -16,8 +17,37 @@ class SunMoonToggle extends StatelessWidget {
   final SunMoonToggleSize size;
 
   @override
+  State<SunMoonToggle> createState() => _SunMoonToggleState();
+}
+
+class _SunMoonToggleState extends State<SunMoonToggle> {
+  final GlobalKey _knobKey = GlobalKey();
+
+  Offset _findOrigin() {
+    final box = _knobKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.attached) {
+      final size = MediaQuery.maybeOf(context)?.size;
+      return size == null
+          ? Offset.zero
+          : Offset(size.width / 2, size.height / 2);
+    }
+    return box.localToGlobal(box.size.center(Offset.zero));
+  }
+
+  Future<void> _handleTap() async {
+    final next = !widget.isDark;
+    final scope = ThemeRevealScope.maybeOf(context);
+    if (scope == null) {
+      widget.onChanged(next);
+      return;
+    }
+    await scope.switchTheme(_findOrigin(), () => widget.onChanged(next));
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final m = _metrics(size);
+    final m = _metrics(widget.size);
+    final isDark = widget.isDark;
 
     final bgColor = Color.lerp(
       const Color(0xFFC8E6FF),
@@ -30,7 +60,8 @@ class SunMoonToggle extends StatelessWidget {
       toggled: isDark,
       label: isDark ? 'Светлая тема' : 'Тёмная тема',
       child: GestureDetector(
-        onTap: () => onChanged(!isDark),
+        key: _knobKey,
+        onTap: _handleTap,
         behavior: HitTestBehavior.opaque,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 320),
@@ -71,10 +102,7 @@ class SunMoonToggle extends StatelessWidget {
                 curve: Curves.easeOutBack,
                 alignment:
                     isDark ? Alignment.centerRight : Alignment.centerLeft,
-                child: _Knob(
-                  size: m.knob,
-                  isDark: isDark,
-                ),
+                child: _Knob(size: m.knob, isDark: isDark),
               ),
             ],
           ),

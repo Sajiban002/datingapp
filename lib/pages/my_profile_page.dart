@@ -1,4 +1,5 @@
 
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dating_app/models/user_model.dart';
 import 'package:dating_app/pages/music/album_picker_page.dart';
 import 'package:dating_app/pages/blocked_users_page.dart';
@@ -29,8 +30,22 @@ class _MyProfilePageState extends State<MyProfilePage> {
   final ImagePickerService _imagePickerService = ImagePickerService();
   final User? currentUser = FirebaseAuth.instance.currentUser;
 
+  // Кешируем стрим, чтобы StreamBuilder не пересоздавал подписку на каждый
+  // setState/смену темы — это убирает мигание баннера и аватарки.
+  Stream<UserModel>? _profileStream;
+
   bool _isUpdatingAvatar = false;
   bool _isAddingPhoto = false;
+  bool _isUploadingBanner = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final uid = currentUser?.uid;
+    if (uid != null) {
+      _profileStream = _firestoreService.getUserProfileStream(uid);
+    }
+  }
 
   void _showImageSourceDialog(Function(ImageSource) onSourceSelected) {
     showModalBottomSheet(
@@ -113,6 +128,33 @@ class _MyProfilePageState extends State<MyProfilePage> {
         _toast('Ошибка: $e', isError: true);
       } finally {
         if (mounted) setState(() => _isUpdatingAvatar = false);
+      }
+    });
+  }
+
+  Future<void> _pickAndUploadBanner() async {
+    if (currentUser == null) return;
+    _showImageSourceDialog((source) async {
+      setState(() => _isUploadingBanner = true);
+      try {
+        final image = source == ImageSource.gallery
+            ? await _imagePickerService.pickImageFromGallery()
+            : await _imagePickerService.pickImageFromCamera();
+        if (image != null) {
+          final url =
+              await _storageService.uploadUserPhoto(currentUser!.uid, image);
+          if (url != null) {
+            await FirebaseFirestore.instance
+                .collection('users')
+                .doc(currentUser!.uid)
+                .update({'coverImageUrl': url});
+            _toast('Шапка профиля обновлена');
+          }
+        }
+      } catch (e) {
+        _toast('Ошибка: $e', isError: true);
+      } finally {
+        if (mounted) setState(() => _isUploadingBanner = false);
       }
     });
   }
@@ -261,7 +303,7 @@ class _MyProfilePageState extends State<MyProfilePage> {
     return Scaffold(
       backgroundColor: scheme.surface,
       body: StreamBuilder<UserModel>(
-        stream: _firestoreService.getUserProfileStream(currentUser!.uid),
+        stream: _profileStream,
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting) {
             return Center(
@@ -285,23 +327,27 @@ class _MyProfilePageState extends State<MyProfilePage> {
       length: 3,
       child: Scaffold(
         backgroundColor: scheme.surface,
-        appBar: AppBar(
-          title: Text(
-            user.name ?? 'Профиль',
-            style: const TextStyle(fontWeight: FontWeight.w600),
-          ),
-          centerTitle: true,
-          actions: [
-            IconButton(
-              tooltip: 'Выйти',
-              icon: const Icon(Icons.logout_rounded),
-              onPressed: _handleLogout,
-            ),
-          ],
-        ),
         body: Column(
           children: [
-            _buildHeaderCard(user),
+            Stack(
+              children: [
+                _buildHeaderCard(user),
+                Positioned(
+                  top: MediaQuery.of(context).padding.top + 4,
+                  right: 8,
+                  child: Material(
+                    color: Colors.black.withOpacity(0.25),
+                    shape: const CircleBorder(),
+                    child: IconButton(
+                      tooltip: 'Выйти',
+                      icon: const Icon(Icons.logout_rounded,
+                          color: Colors.white),
+                      onPressed: _handleLogout,
+                    ),
+                  ),
+                ),
+              ],
+            ),
             const _ProfileTabBar(),
             Expanded(
               child: TabBarView(
@@ -325,31 +371,71 @@ class _MyProfilePageState extends State<MyProfilePage> {
     const double bannerHeight =
         avatarBoxSize + 2 * bannerVerticalPadding;
     const double gapBelowBanner = 14;
+    final topInset = MediaQuery.of(context).padding.top;
 
     return Container(
       width: double.infinity,
-      decoration: BoxDecoration(
-        color: scheme.surface,
-        border: Border(
-          bottom: BorderSide(color: Theme.of(context).dividerColor),
-        ),
-      ),
+      color: scheme.surface,
       child: Column(
         children: [
-          Container(
-            height: bannerHeight,
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [
-                  scheme.primary,
-                  scheme.primary.withOpacity(0.78),
-                ],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
+          GestureDetector(
+            onTap: _isUploadingBanner ? null : _pickAndUploadBanner,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                Container(
+                  height: bannerHeight + topInset,
+                  width: double.infinity,
+                  padding: EdgeInsets.only(top: topInset),
+                  decoration: BoxDecoration(
+                    image: (user.coverImageUrl != null &&
+                            user.coverImageUrl!.isNotEmpty)
+                        ? DecorationImage(
+                            image: NetworkImage(user.coverImageUrl!),
+                            fit: BoxFit.cover,
+                            onError: (_, __) {},
+                          )
+                        : null,
+                    gradient: (user.coverImageUrl == null ||
+                            user.coverImageUrl!.isEmpty)
+                        ? LinearGradient(
+                            colors: [
+                              scheme.primary,
+                              scheme.primary.withOpacity(0.78),
+                            ],
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                          )
+                        : null,
+                  ),
+                  alignment: Alignment.center,
+                  child: _buildCenterAvatar(user),
+                ),
+                if (_isUploadingBanner)
+                  Container(
+                    height: bannerHeight + topInset,
+                    width: double.infinity,
+                    color: Colors.black.withOpacity(0.35),
+                    alignment: Alignment.center,
+                    child: const CircularProgressIndicator(color: Colors.white),
+                  ),
+                Positioned(
+                  top: topInset + 8,
+                  left: 8,
+                  child: Material(
+                    color: Colors.black.withOpacity(0.35),
+                    shape: const CircleBorder(),
+                    child: IconButton(
+                      tooltip: 'Сменить шапку',
+                      icon: const Icon(Icons.photo_camera_outlined,
+                          color: Colors.white, size: 18),
+                      onPressed:
+                          _isUploadingBanner ? null : _pickAndUploadBanner,
+                    ),
+                  ),
+                ),
+              ],
             ),
-            alignment: Alignment.center,
-            child: _buildCenterAvatar(user),
           ),
 
           const SizedBox(height: gapBelowBanner),
@@ -772,6 +858,12 @@ class _MyProfilePageState extends State<MyProfilePage> {
         subtitle = 'Обычно это занимает до 24 часов';
         color = AppColors.warning;
         icon = Icons.hourglass_bottom_rounded;
+        break;
+      case VerificationStatus.autoPending:
+        title = 'Идёт авто-проверка';
+        subtitle = 'Результат появится в течение 10 минут';
+        color = AppColors.brand;
+        icon = Icons.bolt_rounded;
         break;
       case VerificationStatus.rejected:
         title = 'Верификация отклонена';

@@ -1,9 +1,11 @@
 
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dating_app/models/user_model.dart';
+import 'package:dating_app/services/document_verification_service.dart';
 import 'package:dating_app/services/image_picker_service.dart';
 import 'package:dating_app/services/verification_service.dart';
 import 'package:dating_app/theme/app_colors.dart';
@@ -22,21 +24,73 @@ class VerificationPage extends StatefulWidget {
 class _VerificationPageState extends State<VerificationPage> {
   final _service = VerificationService();
   final _imagePicker = ImagePickerService();
+  final _docCheck = DocumentVerificationService();
 
   dynamic _selfie;
   dynamic _document;
   bool _sending = false;
+  bool _checking = false;
+  DocumentCheckResult? _autoCheck;
+  int? _selfieFaces;
 
   String get _uid => FirebaseAuth.instance.currentUser?.uid ?? '';
 
   Future<void> _pickSelfie() async {
     final file = await _imagePicker.pickImageFromCamera();
-    if (file != null) setState(() => _selfie = file);
+    if (file != null) setState(() {
+      _selfie = file;
+      _selfieFaces = null;
+    });
   }
 
   Future<void> _pickDocument() async {
     final file = await _imagePicker.pickImageFromGallery();
-    if (file != null) setState(() => _document = file);
+    if (file != null) setState(() {
+      _document = file;
+      _autoCheck = null;
+    });
+  }
+
+  Future<void> _runAutoCheck() async {
+    if (kIsWeb) {
+      _toast(
+        'Авто-проверка работает только на телефоне.',
+        isError: true,
+      );
+      return;
+    }
+    if (_document == null || _selfie == null) {
+      _toast('Сначала добавьте оба фото', isError: true);
+      return;
+    }
+    setState(() => _checking = true);
+    try {
+      final me = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(_uid)
+          .get();
+      final myName = (me.data()?['name'] as String?) ?? '';
+
+      final docFile = _document as File;
+      final selfieFile = _selfie as File;
+
+      final res = await _docCheck.checkDocument(
+        imagePath: docFile.path,
+        expectedName: myName,
+      );
+      final faces = await _docCheck.countFaces(selfieFile.path);
+
+      if (!mounted) return;
+      setState(() {
+        _autoCheck = res;
+        _selfieFaces = faces;
+      });
+    } catch (e, st) {
+      AppLogger.e('Verification', 'auto check failed', error: e, stackTrace: st);
+      if (mounted) _toast('Ошибка авто-проверки: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _checking = false);
+    }
   }
 
   Future<void> _submit() async {
@@ -85,24 +139,176 @@ class _VerificationPageState extends State<VerificationPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Верификация')),
-      body: StreamBuilder<VerificationStatus>(
-        stream: _service.watchStatus(_uid),
-        builder: (context, snapshot) {
-          final status = snapshot.data ?? VerificationStatus.notSubmitted;
-          switch (status) {
-            case VerificationStatus.pending:
-              return _pendingView();
-            case VerificationStatus.approved:
-              return _approvedView();
-            case VerificationStatus.rejected:
-              return _rejectedView();
-            case VerificationStatus.notSubmitted:
-              return _formView();
-          }
-        },
+    return DefaultTabController(
+      length: 2,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('Верификация'),
+          bottom: const TabBar(
+            tabs: [
+              Tab(icon: Icon(Icons.bolt_rounded), text: 'Авто (10 мин)'),
+              Tab(icon: Icon(Icons.person_rounded), text: 'Ручная (24 ч)'),
+            ],
+          ),
+        ),
+        body: StreamBuilder<VerificationStatus>(
+          stream: _service.watchStatus(_uid),
+          builder: (context, snapshot) {
+            final status = snapshot.data ?? VerificationStatus.notSubmitted;
+            switch (status) {
+              case VerificationStatus.pending:
+                return _pendingView();
+              case VerificationStatus.autoPending:
+                return _autoPendingView();
+              case VerificationStatus.approved:
+                return _approvedView();
+              case VerificationStatus.rejected:
+                return _rejectedView();
+              case VerificationStatus.notSubmitted:
+                return TabBarView(
+                  children: [
+                    _autoFormView(),
+                    _formView(),
+                  ],
+                );
+            }
+          },
+        ),
       ),
+    );
+  }
+
+  Widget _autoFormView() {
+    final scheme = Theme.of(context).colorScheme;
+    final secondary = scheme.onSurface.withOpacity(0.65);
+    final canSubmit =
+        _selfie != null && _document != null && _autoCheck != null;
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Авто-верификация',
+            style: TextStyle(
+              fontSize: 22,
+              fontWeight: FontWeight.w700,
+              color: scheme.onSurface,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Документ и селфи проверяются автоматически на устройстве. '
+            'Если всё совпадает — синяя галочка появится через 10 минут '
+            'без участия модератора.',
+            style: TextStyle(
+                fontSize: 14, color: secondary, height: 1.45),
+          ),
+          const SizedBox(height: 22),
+          _pickerCard(
+            title: 'Селфи',
+            hint: 'Сделать фото камерой',
+            icon: Icons.camera_alt_outlined,
+            image: _selfie,
+            onTap: _pickSelfie,
+          ),
+          const SizedBox(height: 14),
+          _pickerCard(
+            title: 'Документ',
+            hint: 'Паспорт или удостоверение',
+            icon: Icons.badge_outlined,
+            image: _document,
+            onTap: _pickDocument,
+          ),
+          const SizedBox(height: 14),
+          if (!kIsWeb) _buildAutoCheckBlock(),
+          if (kIsWeb) ...[
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.warning.withOpacity(0.08),
+                borderRadius: BorderRadius.circular(12),
+                border:
+                    Border.all(color: AppColors.warning.withOpacity(0.3)),
+              ),
+              child: Text(
+                'Авто-проверка работает только на телефоне. '
+                'Запусти приложение на Android-устройстве.',
+                style: TextStyle(
+                    fontSize: 13, color: secondary, height: 1.4),
+              ),
+            ),
+          ],
+          const SizedBox(height: 20),
+          ElevatedButton.icon(
+            onPressed:
+                (canSubmit && !_sending) ? _submitAuto : null,
+            icon: _sending
+                ? const SizedBox(
+                    height: 18,
+                    width: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.4,
+                      color: Colors.white,
+                    ),
+                  )
+                : const Icon(Icons.bolt_rounded),
+            label: Text(_sending
+                ? 'Отправляем…'
+                : 'Отправить на авто-проверку'),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            canSubmit
+                ? 'Авто-проверка занимает 10 минут.'
+                : 'Сначала добавь оба фото и нажми «Запустить проверку».',
+            style:
+                TextStyle(fontSize: 12.5, color: secondary, height: 1.4),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _submitAuto() async {
+    if (_selfie == null || _document == null || _autoCheck == null) return;
+    setState(() => _sending = true);
+    try {
+      final passed = _autoCheck!.passed && (_selfieFaces ?? 0) == 1;
+      await _service.submitAutoRequest(
+        userId: _uid,
+        selfie: _selfie,
+        document: _document,
+        autoCheckPassed: passed,
+        autoCheckData: {
+          'nameSimilarity': _autoCheck!.nameSimilarity,
+          'matchedName': _autoCheck!.matchedName,
+          'recognizedText': _autoCheck!.recognizedText.length > 1000
+              ? _autoCheck!.recognizedText.substring(0, 1000)
+              : _autoCheck!.recognizedText,
+          'faceCount': _selfieFaces ?? 0,
+        },
+      );
+      if (!mounted) return;
+      _toast('Заявка принята. Результат через 10 минут.');
+      setState(() {
+        _selfie = null;
+        _document = null;
+        _autoCheck = null;
+        _selfieFaces = null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      _toast('Не удалось отправить: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  Widget _autoPendingView() {
+    return _AutoPendingView(
+      uid: _uid,
+      service: _service,
     );
   }
 
@@ -149,6 +355,8 @@ class _VerificationPageState extends State<VerificationPage> {
             image: _document,
             onTap: _pickDocument,
           ),
+          const SizedBox(height: 14),
+          if (!kIsWeb) _buildAutoCheckBlock(),
           const SizedBox(height: 24),
           ElevatedButton(
             onPressed: _sending ? null : _submit,
@@ -174,6 +382,144 @@ class _VerificationPageState extends State<VerificationPage> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildAutoCheckBlock() {
+    final scheme = Theme.of(context).colorScheme;
+    final dividerColor = Theme.of(context).dividerColor;
+    final secondary = scheme.onSurface.withOpacity(0.65);
+    final result = _autoCheck;
+    final faces = _selfieFaces;
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: dividerColor),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.auto_awesome_rounded,
+                  color: AppColors.brand, size: 20),
+              const SizedBox(width: 8),
+              Text(
+                'Авто-проверка документа',
+                style: TextStyle(
+                  fontWeight: FontWeight.w600,
+                  color: scheme.onSurface,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'На устройстве распознаётся текст с документа и сверяется с именем '
+            'в твоём профиле. Селфи проверяется на наличие лица.',
+            style: TextStyle(fontSize: 12.5, color: secondary, height: 1.4),
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: _checking ? null : _runAutoCheck,
+              icon: _checking
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.search_rounded, size: 18),
+              label: Text(_checking ? 'Проверяем…' : 'Запустить проверку'),
+            ),
+          ),
+          if (result != null || faces != null) ...[
+            const SizedBox(height: 12),
+            Divider(color: dividerColor),
+            const SizedBox(height: 10),
+            if (result != null)
+              _resultLine(
+                ok: result.matchedName,
+                title: result.matchedName
+                    ? 'Имя совпало с профилем'
+                    : 'Имя не совпало',
+                detail: 'Совпадение: ${(result.nameSimilarity * 100).round()}%',
+              ),
+            const SizedBox(height: 8),
+            if (faces != null)
+              _resultLine(
+                ok: faces == 1,
+                title: faces == 1
+                    ? 'На селфи одно лицо'
+                    : (faces == 0
+                        ? 'Лицо не найдено'
+                        : 'Несколько лиц на фото'),
+                detail: 'Лиц: $faces',
+              ),
+            if (result != null && (result.recognizedText).isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Text(
+                'Распознанный текст:',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: secondary,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                result.recognizedText.length > 240
+                    ? '${result.recognizedText.substring(0, 240)}…'
+                    : result.recognizedText,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: secondary,
+                  height: 1.35,
+                ),
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _resultLine({
+    required bool ok,
+    required String title,
+    required String detail,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    return Row(
+      children: [
+        Icon(
+          ok ? Icons.check_circle_rounded : Icons.cancel_rounded,
+          color: ok ? AppColors.success : AppColors.error,
+          size: 18,
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            title,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w500,
+              color: scheme.onSurface,
+            ),
+          ),
+        ),
+        Text(
+          detail,
+          style: TextStyle(
+            fontSize: 12,
+            color: scheme.onSurface.withOpacity(0.6),
+          ),
+        ),
+      ],
     );
   }
 
@@ -343,6 +689,128 @@ class _VerificationPageState extends State<VerificationPage> {
               const SizedBox(height: 24),
               action,
             ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AutoPendingView extends StatefulWidget {
+  const _AutoPendingView({required this.uid, required this.service});
+  final String uid;
+  final VerificationService service;
+
+  @override
+  State<_AutoPendingView> createState() => _AutoPendingViewState();
+}
+
+class _AutoPendingViewState extends State<_AutoPendingView> {
+  Timer? _timer;
+  DateTime? _eta;
+  bool _claiming = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadEta();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      setState(() {});
+      _maybeClaim();
+    });
+  }
+
+  Future<void> _loadEta() async {
+    final doc = await FirebaseFirestore.instance
+        .collection('verification_requests')
+        .doc(widget.uid)
+        .get();
+    final ts = doc.data()?['autoApproveAt'];
+    if (ts is Timestamp && mounted) {
+      setState(() => _eta = ts.toDate());
+    }
+  }
+
+  Future<void> _maybeClaim() async {
+    if (_eta == null || _claiming) return;
+    if (DateTime.now().isBefore(_eta!)) return;
+    _claiming = true;
+    await widget.service.claimAutoApproval(widget.uid);
+    _claiming = false;
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final secondary = scheme.onSurface.withOpacity(0.65);
+    final eta = _eta;
+    final left = eta == null
+        ? Duration.zero
+        : eta.difference(DateTime.now());
+    final mins = left.inMinutes < 0 ? 0 : left.inMinutes;
+    final secs = left.inSeconds.remainder(60) < 0
+        ? 0
+        : left.inSeconds.remainder(60);
+
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 84,
+              height: 84,
+              decoration: BoxDecoration(
+                color: AppColors.brand.withOpacity(0.12),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(Icons.bolt_rounded,
+                  color: AppColors.brand, size: 40),
+            ),
+            const SizedBox(height: 18),
+            Text(
+              'Идёт авто-проверка',
+              style: TextStyle(
+                fontSize: 22,
+                fontWeight: FontWeight.w700,
+                color: scheme.onSurface,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Документ распознаётся и сверяется с твоими данными. '
+              'Результат появится автоматически.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                  fontSize: 14, color: secondary, height: 1.45),
+            ),
+            const SizedBox(height: 22),
+            if (eta != null)
+              Text(
+                left.inSeconds <= 0
+                    ? 'Готово, обновляем…'
+                    : 'Осталось: ${mins}м ${secs}с',
+                style: TextStyle(
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                  fontSize: 18,
+                  fontWeight: FontWeight.w600,
+                  color: scheme.onSurface,
+                ),
+              ),
+            const SizedBox(height: 18),
+            OutlinedButton.icon(
+              onPressed: _claiming ? null : _maybeClaim,
+              icon: const Icon(Icons.refresh_rounded, size: 18),
+              label: const Text('Проверить статус'),
+            ),
           ],
         ),
       ),

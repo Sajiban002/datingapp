@@ -1,4 +1,6 @@
 
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dating_app/models/chat_model.dart';
 import 'package:dating_app/pages/call_page.dart';
@@ -54,6 +56,8 @@ class _ChatPageState extends State<ChatPage> {
   bool _uploadingPhoto = false;
   bool _startingCall = false;
   bool _meVerified = false;
+  bool _isBlocked = false;
+  StreamSubscription<Set<String>>? _hiddenSub;
 
   String _themeId = 'default';
 
@@ -63,6 +67,12 @@ class _ChatPageState extends State<ChatPage> {
     _firestoreService.markMessagesAsRead(widget.chatId, _currentUserId);
     _loadMyTheme();
     _loadMyVerification();
+    _hiddenSub = _moderationService
+        .watchHiddenUids(_currentUserId)
+        .listen((set) {
+      if (!mounted) return;
+      setState(() => _isBlocked = set.contains(widget.otherUserId));
+    });
   }
 
   Future<void> _loadMyVerification() async {
@@ -106,6 +116,7 @@ class _ChatPageState extends State<ChatPage> {
 
   @override
   void dispose() {
+    _hiddenSub?.cancel();
     _messageController.dispose();
     _scrollController.dispose();
     _voiceService.dispose();
@@ -581,11 +592,47 @@ class _ChatPageState extends State<ChatPage> {
     return Scaffold(
       backgroundColor: theme.background,
       appBar: _buildAppBar(theme),
-      body: Column(
-        children: [
-          Expanded(child: _buildMessagesList(theme)),
-          _buildComposer(theme),
-        ],
+      body: _isBlocked
+          ? _buildBlockedOverlay(theme)
+          : Column(
+              children: [
+                Expanded(child: _buildMessagesList(theme)),
+                _buildComposer(theme),
+              ],
+            ),
+    );
+  }
+
+  Widget _buildBlockedOverlay(RoomTheme theme) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.block_rounded,
+                size: 56, color: theme.subtleText),
+            const SizedBox(height: 16),
+            Text(
+              'Сообщения от заблокированного пользователя',
+              textAlign: TextAlign.center,
+              style: GoogleFonts.poppins(
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+                color: theme.textColor,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Чтобы видеть и писать снова — разблокируй его в настройках профиля.',
+              textAlign: TextAlign.center,
+              style: GoogleFonts.poppins(
+                fontSize: 13,
+                color: theme.subtleText,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -711,7 +758,8 @@ class _ChatPageState extends State<ChatPage> {
             ),
           );
         }
-        final messages = snap.data ?? [];
+        final messages =
+            (snap.data ?? []).where((m) => !m.deleted).toList();
         if (messages.isEmpty) return _buildEmptyState(theme);
 
         return ListView.builder(
@@ -851,7 +899,6 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   Widget _buildComposer(RoomTheme theme) {
-    final hasText = _messageController.text.trim().isNotEmpty;
     return SafeArea(
       top: false,
       child: Container(
@@ -894,7 +941,6 @@ class _ChatPageState extends State<ChatPage> {
             Expanded(
               child: TextField(
                 controller: _messageController,
-                onChanged: (_) => setState(() {}),
                 maxLines: 5,
                 minLines: 1,
                 textAlignVertical: TextAlignVertical.center,
@@ -942,40 +988,55 @@ class _ChatPageState extends State<ChatPage> {
                   child: CircularProgressIndicator(strokeWidth: 2.4),
                 ),
               )
-            else if (hasText)
-              Material(
-                color: AppColors.brand,
-                shape: const CircleBorder(),
-                child: InkWell(
-                  customBorder: const CircleBorder(),
-                  onTap: _sendMessage,
-                  child: const SizedBox(
-                    width: 40,
-                    height: 40,
-                    child: Icon(Icons.send_rounded,
-                        size: 20, color: Colors.white),
-                  ),
-                ),
-              )
             else
-              VoiceRecorderButton(
-                color: AppColors.brand,
-                onRecorded: _sendVoice,
-                onPermissionDenied: () {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text(
-                          'Нужен доступ к микрофону — разрешите в настройках.'),
-                      behavior: SnackBarBehavior.floating,
+              ValueListenableBuilder<TextEditingValue>(
+                valueListenable: _messageController,
+                builder: (_, value, __) {
+                  final hasText = value.text.trim().isNotEmpty;
+                  return AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 180),
+                    transitionBuilder: (c, anim) => ScaleTransition(
+                      scale: anim,
+                      child: FadeTransition(opacity: anim, child: c),
                     ),
-                  );
-                },
-                onError: (e) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text('Ошибка записи: $e'),
-                      behavior: SnackBarBehavior.floating,
-                    ),
+                    child: hasText
+                        ? Material(
+                            key: const ValueKey('send'),
+                            color: AppColors.brand,
+                            shape: const CircleBorder(),
+                            child: InkWell(
+                              customBorder: const CircleBorder(),
+                              onTap: _sendMessage,
+                              child: const SizedBox(
+                                width: 40,
+                                height: 40,
+                                child: Icon(Icons.send_rounded,
+                                    size: 20, color: Colors.white),
+                              ),
+                            ),
+                          )
+                        : VoiceRecorderButton(
+                            key: const ValueKey('mic'),
+                            color: AppColors.brand,
+                            onRecorded: _sendVoice,
+                            onPermissionDenied: () {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                      'Нужен доступ к микрофону — разрешите в настройках.'),
+                                  behavior: SnackBarBehavior.floating,
+                                ),
+                              );
+                            },
+                            onError: (e) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text('Ошибка записи: $e'),
+                                  behavior: SnackBarBehavior.floating,
+                                ),
+                              );
+                            },
+                          ),
                   );
                 },
               ),
@@ -1038,98 +1099,11 @@ class _MessageBubble extends StatelessWidget {
                 isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (message.deleted)
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 14, vertical: 10),
-                  decoration: BoxDecoration(
-                    color: bubbleColor.withOpacity(0.6),
-                    borderRadius: radius,
-                    border: Border.all(color: theme.border),
-                  ),
-                  child: Text(
-                    'Сообщение удалено',
-                    style: GoogleFonts.poppins(
-                      fontSize: 13,
-                      fontStyle: FontStyle.italic,
-                      color: theme.subtleText,
-                    ),
-                  ),
-                )
-              else if (message.isSticker)
-                SizedBox(
-                  width: 128,
-                  height: 128,
-                  child: Image.network(
-                    message.stickerUrl!,
-                    fit: BoxFit.contain,
-                    errorBuilder: (_, __, ___) => const Icon(
-                      Icons.broken_image_outlined,
-                      size: 40,
-                      color: Colors.grey,
-                    ),
-                  ),
-                )
-              else if (message.isVideoNote)
-                VideoNoteBubble(
-                  url: message.videoNoteUrl!,
-                  thumbUrl: message.videoNoteThumbUrl,
-                  durationMs: message.videoNoteDurationMs,
-                  isMine: isMe,
-                )
-              else if (message.isImage)
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(14),
-                  child: Image.network(
-                    message.imageUrl!,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => Container(
-                      width: 200,
-                      height: 200,
-                      color: theme.otherBubble,
-                      child: const Icon(Icons.broken_image_outlined,
-                          size: 40, color: Colors.grey),
-                    ),
-                    loadingBuilder: (ctx, child, p) => p == null
-                        ? child
-                        : Container(
-                            width: 200,
-                            height: 200,
-                            color: theme.otherBubble,
-                            alignment: Alignment.center,
-                            child: const CircularProgressIndicator(
-                                strokeWidth: 2),
-                          ),
-                  ),
-                )
-              else
-                Container(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: message.isVoice ? 10 : 14,
-                    vertical: message.isVoice ? 8 : 10,
-                  ),
-                  decoration: BoxDecoration(
-                    color: bubbleColor,
-                    borderRadius: radius,
-                    border: Border.all(color: theme.border),
-                  ),
-                  child: message.isVoice
-                      ? VoicePlayerBubble(
-                          url: message.voiceUrl!,
-                          durationMs: message.voiceDurationMs ?? 0,
-                          foreground: textColor,
-                          accent: AppColors.brand,
-                        )
-                      : Text(
-                          message.text,
-                          softWrap: true,
-                          style: GoogleFonts.poppins(
-                            fontSize: 14.5,
-                            height: 1.4,
-                            color: textColor,
-                          ),
-                        ),
-                ),
+              _bubbleContent(
+                bubbleColor: bubbleColor,
+                radius: radius,
+                textColor: textColor,
+              ),
               if (!groupBottom)
                 Padding(
                   padding: const EdgeInsets.only(top: 3, left: 4, right: 4),
@@ -1163,6 +1137,108 @@ class _MessageBubble extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _bubbleContent({
+    required Color bubbleColor,
+    required BorderRadius radius,
+    required Color textColor,
+  }) {
+    if (message.deleted) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: bubbleColor.withOpacity(0.6),
+          borderRadius: radius,
+          border: Border.all(color: theme.border),
+        ),
+        child: Text(
+          'Сообщение удалено',
+          style: GoogleFonts.poppins(
+            fontSize: 13,
+            fontStyle: FontStyle.italic,
+            color: theme.subtleText,
+          ),
+        ),
+      );
+    }
+    if (message.isSticker) {
+      return SizedBox(
+        width: 128,
+        height: 128,
+        child: Image.network(
+          message.stickerUrl!,
+          fit: BoxFit.contain,
+          errorBuilder: (_, __, ___) => const Icon(
+            Icons.broken_image_outlined,
+            size: 40,
+            color: Colors.grey,
+          ),
+        ),
+      );
+    }
+    if (message.isVideoNote) {
+      return VideoNoteBubble(
+        url: message.videoNoteUrl!,
+        thumbUrl: message.videoNoteThumbUrl,
+        durationMs: message.videoNoteDurationMs,
+        isMine: isMe,
+        size: 140,
+      );
+    }
+    if (message.isImage) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(14),
+        child: Image.network(
+          message.imageUrl!,
+          fit: BoxFit.cover,
+          errorBuilder: (_, __, ___) => Container(
+            width: 200,
+            height: 200,
+            color: theme.otherBubble,
+            child: const Icon(Icons.broken_image_outlined,
+                size: 40, color: Colors.grey),
+          ),
+          loadingBuilder: (ctx, child, p) => p == null
+              ? child
+              : Container(
+                  width: 200,
+                  height: 200,
+                  color: theme.otherBubble,
+                  alignment: Alignment.center,
+                  child:
+                      const CircularProgressIndicator(strokeWidth: 2),
+                ),
+        ),
+      );
+    }
+    return Container(
+      padding: EdgeInsets.symmetric(
+        horizontal: message.isVoice ? 10 : 14,
+        vertical: message.isVoice ? 8 : 10,
+      ),
+      decoration: BoxDecoration(
+        color: bubbleColor,
+        borderRadius: radius,
+        border: Border.all(color: theme.border),
+      ),
+      child: message.isVoice
+          ? VoicePlayerBubble(
+              url: message.voiceUrl!,
+              durationMs: message.voiceDurationMs ?? 0,
+              foreground: textColor,
+              accent: AppColors.brand,
+            )
+          : Text(
+              message.text,
+              softWrap: true,
+              style: GoogleFonts.poppins(
+                fontSize: 14.5,
+                height: 1.4,
+                color: textColor,
+              ),
+            ),
     );
   }
 }

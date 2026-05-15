@@ -2,6 +2,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dating_app/firebase_options.dart';
 import 'package:dating_app/pages/admin/admin_reports_panel.dart';
+import 'package:dating_app/pages/admin/admin_users_panel.dart';
 import 'package:dating_app/pages/admin/admin_verification_panel.dart';
 import 'package:dating_app/theme/app_colors.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -88,7 +89,7 @@ class _AdminHomeShell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
-      length: 2,
+      length: 3,
       child: Scaffold(
         backgroundColor: AppColors.background,
         body: Column(
@@ -114,6 +115,10 @@ class _AdminHomeShell extends StatelessWidget {
                     icon: Icon(Icons.report_rounded, size: 18),
                     text: 'Жалобы',
                   ),
+                  Tab(
+                    icon: Icon(Icons.people_alt_rounded, size: 18),
+                    text: 'Пользователи',
+                  ),
                 ],
               ),
             ),
@@ -124,6 +129,7 @@ class _AdminHomeShell extends StatelessWidget {
                 children: [
                   AdminVerificationPanel(),
                   AdminReportsPanel(),
+                  AdminUsersPanel(),
                 ],
               ),
             ),
@@ -218,16 +224,6 @@ class _AdminLoginPageState extends State<_AdminLoginPage> {
                       fontSize: 22,
                       fontWeight: FontWeight.w700,
                       color: AppColors.textPrimary,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  const Text(
-                    'Используй аккаунт, добавленный в коллекцию `admins` '
-                    'в Firebase Console.',
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: AppColors.textSecondary,
-                      height: 1.4,
                     ),
                   ),
                   const SizedBox(height: 22),

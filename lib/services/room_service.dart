@@ -167,17 +167,46 @@ class RoomService {
     }
   }
 
-  Future<void> leave(String roomId, {
+  Future<bool> leave(String roomId, {
     required String userId,
     required String userName,
   }) async {
     try {
-      await _db.collection(_col).doc(roomId).update({
+      final roomRef = _db.collection(_col).doc(roomId);
+      final snap = await roomRef.get();
+      if (!snap.exists) return false;
+      final data = snap.data()!;
+      final isCreator = data['createdBy'] == userId;
+
+      if (isCreator) {
+        await deleteRoom(roomId);
+        return true;
+      }
+
+      await roomRef.update({
         'participants': FieldValue.arrayRemove([userId]),
       });
       await _sendSystemMessage(roomId, '$userName вышел(ла)');
+      return false;
     } catch (e, st) {
       AppLogger.e(_tag, 'leave failed', error: e, stackTrace: st);
+      return false;
+    }
+  }
+
+  Future<void> closeRoom(String roomId, {required String userId}) async {
+    try {
+      final roomRef = _db.collection(_col).doc(roomId);
+      final snap = await roomRef.get();
+      if (!snap.exists) return;
+      if (snap.data()?['createdBy'] != userId) {
+        throw Exception('Закрыть комнату может только создатель');
+      }
+      await roomRef.update({'closed': true});
+      await _sendSystemMessage(roomId, 'Комната закрыта для новых участников');
+    } catch (e, st) {
+      AppLogger.e(_tag, 'closeRoom failed', error: e, stackTrace: st);
+      rethrow;
     }
   }
 
@@ -313,6 +342,18 @@ class RoomService {
     }
   }
 
+  Future<void> _ensureParticipant(String roomId, String userId) async {
+    final roomSnap = await _db.collection(_col).doc(roomId).get();
+    if (!roomSnap.exists) {
+      throw StateError('Комната не существует');
+    }
+    final participants =
+        List<String>.from(roomSnap.data()?['participants'] ?? const []);
+    if (!participants.contains(userId)) {
+      throw StateError('Вы больше не участник этой комнаты');
+    }
+  }
+
   Future<void> sendMessage({
     required String roomId,
     required String authorId,
@@ -323,6 +364,7 @@ class RoomService {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
     try {
+      await _ensureParticipant(roomId, authorId);
       final now = DateTime.now();
       await _db
           .collection(_col)
