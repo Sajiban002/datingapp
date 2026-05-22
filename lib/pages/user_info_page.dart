@@ -7,6 +7,7 @@ import 'package:dating_app/services/firestore_service.dart';
 import 'package:dating_app/services/friends_service.dart';
 import 'package:dating_app/services/moderation_service.dart';
 import 'package:dating_app/theme/app_colors.dart';
+import 'package:dating_app/widgets/gender_icon.dart';
 import 'package:dating_app/widgets/report_user_sheet.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -498,8 +499,10 @@ class _ProfileHeader extends StatelessWidget {
                   ),
                 ),
               ),
+              const SizedBox(width: 6),
+              GenderIcon(gender: user.gender, size: 20),
               if (user.hasVerificationBadge) ...[
-                const SizedBox(width: 6),
+                const SizedBox(width: 4),
                 Icon(Icons.verified_rounded,
                     color: scheme.primary, size: 20),
               ],
@@ -507,27 +510,6 @@ class _ProfileHeader extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           _UsernameChip(user: user),
-          if (user.city?.isNotEmpty == true) ...[
-            const SizedBox(height: 4),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(Icons.location_on_rounded,
-                    color: scheme.onSurface.withOpacity(0.5), size: 15),
-                const SizedBox(width: 3),
-                Flexible(
-                  child: Text(
-                    user.city!,
-                    style: TextStyle(
-                      color: scheme.onSurface.withOpacity(0.7),
-                      fontSize: 13.5,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ],
           const SizedBox(height: 12),
         ],
       ),

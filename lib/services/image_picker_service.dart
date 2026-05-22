@@ -1,82 +1,136 @@
 import 'dart:io';
 import 'dart:typed_data';
+
+import 'package:dating_app/widgets/image_cropper_page.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 class ImagePickerService {
   final ImagePicker _picker = ImagePicker();
 
+  Future<bool> _requestCameraPermission() async {
+    if (kIsWeb) return true;
+    final status = await Permission.camera.status;
+    if (status.isGranted) return true;
+    if (status.isPermanentlyDenied) {
+      await openAppSettings();
+      return false;
+    }
+    final result = await Permission.camera.request();
+    return result.isGranted;
+  }
+
+  Future<bool> _requestGalleryPermission() async {
+    if (kIsWeb) return true;
+    if (Platform.isAndroid) {
+      final status = await Permission.photos.status;
+      if (status.isGranted) return true;
+      if (status.isPermanentlyDenied) {
+        await openAppSettings();
+        return false;
+      }
+      final result = await Permission.photos.request();
+      return result.isGranted;
+    }
+    return true;
+  }
+
   Future<dynamic> pickImageFromGallery() async {
+    if (!await _requestGalleryPermission()) return null;
+    return _pick(ImageSource.gallery);
+  }
+
+  Future<dynamic> pickImageFromCamera() async {
+    if (!await _requestCameraPermission()) return null;
+    return _pick(ImageSource.camera);
+  }
+
+  Future<dynamic> _pick(ImageSource source) async {
     try {
-      final XFile? pickedFile = await _picker.pickImage(
-        source: ImageSource.gallery,
+      final picked = await _picker.pickImage(
+        source: source,
         maxWidth: 1920,
         maxHeight: 1920,
         imageQuality: 85,
       );
-
-      if (pickedFile == null) return null;
-
+      if (picked == null) return null;
       if (kIsWeb) {
-        final bytes = await pickedFile.readAsBytes();
-        return Uint8List.fromList(bytes);
-      } else {
-        return File(pickedFile.path);
+        return Uint8List.fromList(await picked.readAsBytes());
       }
-    } catch (e) {
-      print('Ошибка при выборе изображения: $e');
+      return File(picked.path);
+    } catch (_) {
       return null;
     }
   }
 
-  Future<dynamic> pickImageFromCamera() async {
-    try {
-      final XFile? pickedFile = await _picker.pickImage(
-        source: ImageSource.camera,
-        maxWidth: 1920,
-        maxHeight: 1920,
-        imageQuality: 85,
-      );
+  Future<dynamic> pickAndCrop({
+    required BuildContext context,
+    required ImageSource source,
+    CropShape shape = CropShape.square,
+    bool allowShapeChange = false,
+    String title = 'Обрезать фото',
+  }) async {
+    if (source == ImageSource.camera) {
+      if (!await _requestCameraPermission()) return null;
+    } else {
+      if (!await _requestGalleryPermission()) return null;
+    }
 
-      if (pickedFile == null) return null;
+    final raw = await _pick(source);
+    if (raw == null) return null;
+    if (!context.mounted) return null;
 
-      if (kIsWeb) {
-        final bytes = await pickedFile.readAsBytes();
-        return Uint8List.fromList(bytes);
-      } else {
-        return File(pickedFile.path);
-      }
-    } catch (e) {
-      print('Ошибка при создании фото: $e');
+    ImageProvider provider;
+    if (raw is File) {
+      provider = FileImage(raw);
+    } else if (raw is Uint8List) {
+      provider = MemoryImage(raw);
+    } else {
       return null;
     }
+
+    final result = await ImageCropperPage.show(
+      context: context,
+      provider: provider,
+      initialShape: shape,
+      allowShapeChange: allowShapeChange,
+      title: title,
+    );
+    if (result == null) return null;
+
+    if (kIsWeb) return result.bytes;
+
+    final dir = await getTemporaryDirectory();
+    final filename =
+        'crop_${DateTime.now().millisecondsSinceEpoch}.png';
+    final file = File(p.join(dir.path, filename));
+    await file.writeAsBytes(result.bytes);
+    return file;
   }
 
   Future<List<dynamic>> pickMultipleImages({int maxImages = 6}) async {
     try {
-      final List<XFile> pickedFiles = await _picker.pickMultiImage(
+      final pickedFiles = await _picker.pickMultiImage(
         maxWidth: 1920,
         maxHeight: 1920,
         imageQuality: 85,
       );
-
       if (pickedFiles.isEmpty) return [];
-
-      final selectedFiles = pickedFiles.take(maxImages).toList();
+      final selected = pickedFiles.take(maxImages).toList();
       final List<dynamic> result = [];
-
-      for (final file in selectedFiles) {
+      for (final f in selected) {
         if (kIsWeb) {
-          final bytes = await file.readAsBytes();
-          result.add(Uint8List.fromList(bytes));
+          result.add(Uint8List.fromList(await f.readAsBytes()));
         } else {
-          result.add(File(file.path));
+          result.add(File(f.path));
         }
       }
-
       return result;
-    } catch (e) {
-      print('Ошибка при выборе нескольких изображений: $e');
+    } catch (_) {
       return [];
     }
   }

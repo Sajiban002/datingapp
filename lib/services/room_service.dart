@@ -210,6 +210,22 @@ class RoomService {
     }
   }
 
+  Future<void> reopenRoom(String roomId, {required String userId}) async {
+    try {
+      final roomRef = _db.collection(_col).doc(roomId);
+      final snap = await roomRef.get();
+      if (!snap.exists) return;
+      if (snap.data()?['createdBy'] != userId) {
+        throw Exception('Открыть комнату может только создатель');
+      }
+      await roomRef.update({'closed': false});
+      await _sendSystemMessage(roomId, 'Комната снова открыта для всех');
+    } catch (e, st) {
+      AppLogger.e(_tag, 'reopenRoom failed', error: e, stackTrace: st);
+      rethrow;
+    }
+  }
+
   Future<void> changeTheme({
     required String roomId,
     required String themeId,

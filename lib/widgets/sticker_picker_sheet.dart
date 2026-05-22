@@ -36,20 +36,20 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet>
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return FractionallySizedBox(
-      heightFactor: 0.62,
+      heightFactor: 0.58,
       child: Column(
         children: [
           Container(
-            width: 40,
+            width: 36,
             height: 4,
-            margin: const EdgeInsets.only(top: 10, bottom: 6),
+            margin: const EdgeInsets.only(top: 8, bottom: 6),
             decoration: BoxDecoration(
               color: scheme.onSurface.withOpacity(0.15),
               borderRadius: BorderRadius.circular(2),
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
             child: Row(
               children: [
                 Text(
@@ -63,30 +63,38 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet>
               ],
             ),
           ),
-          TabBar(
-            controller: _tab,
-            isScrollable: true,
-            indicatorSize: TabBarIndicatorSize.label,
-            indicatorColor: scheme.primary,
-            labelColor: scheme.onSurface,
-            unselectedLabelColor: scheme.onSurface.withOpacity(0.5),
-            tabs: [
-              for (final p in stickerCatalog)
-                Tab(
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(p.emoji, style: const TextStyle(fontSize: 18)),
-                      const SizedBox(width: 6),
-                      Text(p.title,
-                          style: const TextStyle(
-                              fontSize: 13, fontWeight: FontWeight.w600)),
-                    ],
+          SizedBox(
+            height: 38,
+            child: TabBar(
+              controller: _tab,
+              isScrollable: true,
+              padding: EdgeInsets.zero,
+              labelPadding:
+                  const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
+              indicatorSize: TabBarIndicatorSize.label,
+              indicatorColor: scheme.primary,
+              indicatorWeight: 2,
+              labelColor: scheme.onSurface,
+              unselectedLabelColor: scheme.onSurface.withOpacity(0.5),
+              tabs: [
+                for (final p in stickerCatalog)
+                  Tab(
+                    height: 36,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(p.emoji, style: const TextStyle(fontSize: 16)),
+                        const SizedBox(width: 5),
+                        Text(p.title,
+                            style: const TextStyle(
+                                fontSize: 13, fontWeight: FontWeight.w600)),
+                      ],
+                    ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
-          const Divider(height: 1),
+          Divider(height: 1, color: scheme.onSurface.withOpacity(0.06)),
           Expanded(
             child: TabBarView(
               controller: _tab,
@@ -108,16 +116,21 @@ class _StickerGrid extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return GridView.builder(
-      padding: const EdgeInsets.all(12),
+      padding: EdgeInsets.fromLTRB(
+        8,
+        6,
+        8,
+        MediaQuery.of(context).padding.bottom + 6,
+      ),
       gridDelegate: const SliverGridDelegate4X(),
       itemCount: pack.items.length,
       itemBuilder: (ctx, i) {
         final s = pack.items[i];
         return InkWell(
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: BorderRadius.circular(12),
           onTap: () => Navigator.pop(context, s.url),
           child: Padding(
-            padding: const EdgeInsets.all(6),
+            padding: const EdgeInsets.all(4),
             child: Image.network(
               s.previewUrl,
               fit: BoxFit.contain,
@@ -139,8 +152,8 @@ class SliverGridDelegate4X extends SliverGridDelegateWithFixedCrossAxisCount {
   const SliverGridDelegate4X()
       : super(
           crossAxisCount: 4,
-          mainAxisSpacing: 4,
-          crossAxisSpacing: 4,
+          mainAxisSpacing: 2,
+          crossAxisSpacing: 2,
           childAspectRatio: 1,
         );
 }

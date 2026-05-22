@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:dating_app/constants/colors.dart';
 import 'package:dating_app/models/user_model.dart';
 import 'package:dating_app/services/map_service.dart';
+import 'package:dating_app/widgets/gender_icon.dart';
 
 class MapUserCard extends StatelessWidget {
   final UserModel user;
@@ -236,7 +237,9 @@ class MapUserCard extends StatelessWidget {
                   ),
                 ),
               ),
-              if (user.isOnline)
+              GenderIcon(gender: user.gender, size: 22),
+              if (user.isOnline) ...[
+                const SizedBox(width: 6),
                 Container(
                   width: 12,
                   height: 12,
@@ -249,6 +252,7 @@ class MapUserCard extends StatelessWidget {
                     ),
                   ),
                 ),
+              ],
             ],
           ),
 
@@ -445,12 +449,15 @@ class CompactMapUserCard extends StatelessWidget {
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
-                        if (user.hasVerificationBadge)
+                        GenderIcon(gender: user.gender, size: 16),
+                        if (user.hasVerificationBadge) ...[
+                          const SizedBox(width: 3),
                           const Icon(
                             Icons.verified,
                             color: Colors.blue,
                             size: 16,
                           ),
+                        ],
                       ],
                     ),
                     const SizedBox(height: 4),

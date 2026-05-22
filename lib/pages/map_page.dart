@@ -65,7 +65,6 @@ class _MapPageState extends State<MapPage> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // Из бэкграунда вернулись — обновим точку, вдруг человек уехал.
     if (state == AppLifecycleState.resumed && _showOnMap) {
       _refreshMyLocation();
     }
@@ -261,7 +260,6 @@ class _MapPageState extends State<MapPage> with WidgetsBindingObserver {
           .map(UserModel.fromFirestore)
           .where((u) => u.uid != uid && u.location != null)
           .where((u) {
-        // Фильтр по выбранному радиусу (2–10 км).
         final km = _distanceKm(
           _myLatLng!.latitude,
           _myLatLng!.longitude,
@@ -504,8 +502,6 @@ class _MapPageState extends State<MapPage> with WidgetsBindingObserver {
     return r * c;
   }
 
-  // -------------- UI --------------
-
   @override
   Widget build(BuildContext context) {
     if (_loading) {
@@ -675,7 +671,6 @@ class _MapPageState extends State<MapPage> with WidgetsBindingObserver {
           ),
           markers: _markers,
           circles: _circles,
-          // Включаем нормальные жесты — без них карта была статичной картинкой.
           scrollGesturesEnabled: true,
           zoomGesturesEnabled: true,
           rotateGesturesEnabled: true,
@@ -689,7 +684,6 @@ class _MapPageState extends State<MapPage> with WidgetsBindingObserver {
           padding: const EdgeInsets.only(top: 96, bottom: 220),
         ),
 
-        // Верхняя плашка: количество людей + переключатель.
         Positioned(
           top: 0,
           left: 0,
@@ -737,7 +731,6 @@ class _MapPageState extends State<MapPage> with WidgetsBindingObserver {
           ),
         ),
 
-        // Кнопка «вернуться к себе» — рекенгер по GPS.
         Positioned(
           right: 14,
           bottom: 218,
@@ -760,7 +753,6 @@ class _MapPageState extends State<MapPage> with WidgetsBindingObserver {
           ),
         ),
 
-        // Нижняя плашка с радиусом 2–10 км.
         Positioned(
           left: 14,
           right: 14,

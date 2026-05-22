@@ -6,7 +6,7 @@ import 'package:dating_app/models/call_model.dart';
 import 'package:dating_app/pages/call_page.dart';
 import 'package:dating_app/pages/chat_list_page.dart';
 import 'package:dating_app/pages/home_page.dart';
-import 'package:dating_app/pages/map_page.dart';
+import 'package:dating_app/pages/map_hub_page.dart';
 import 'package:dating_app/pages/my_profile_page.dart';
 import 'package:dating_app/pages/rooms/rooms_list_page.dart';
 import 'package:dating_app/services/call_service.dart';
@@ -35,7 +35,7 @@ class _MainNavigationPageState extends State<MainNavigationPage> {
 
   static const List<Widget> _pages = <Widget>[
     HomePage(),
-    MapPage(),
+    MapHubPage(),
     RoomsListPage(),
     ChatListPage(),
     MyProfilePage(),
@@ -217,9 +217,6 @@ class _MainNavigationPageState extends State<MainNavigationPage> {
 
   @override
   Widget build(BuildContext context) {
-    // IndexedStack держит все страницы живыми и просто переключает
-    // видимый слой. Это убирает «мигание»/перезагрузку списков и
-    // переподключение стримов при переключении вкладок.
     return Scaffold(
       body: IndexedStack(
         index: _selectedIndex,

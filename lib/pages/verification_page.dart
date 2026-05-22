@@ -7,6 +7,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dating_app/models/user_model.dart';
 import 'package:dating_app/services/document_verification_service.dart';
 import 'package:dating_app/services/image_picker_service.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:dating_app/services/verification_service.dart';
 import 'package:dating_app/theme/app_colors.dart';
 import 'package:dating_app/utils/app_logger.dart';
@@ -14,8 +15,11 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
+enum VerificationMode { auto, manual }
+
 class VerificationPage extends StatefulWidget {
-  const VerificationPage({super.key});
+  const VerificationPage({super.key, this.mode = VerificationMode.auto});
+  final VerificationMode mode;
 
   @override
   State<VerificationPage> createState() => _VerificationPageState();
@@ -44,11 +48,55 @@ class _VerificationPageState extends State<VerificationPage> {
   }
 
   Future<void> _pickDocument() async {
-    final file = await _imagePicker.pickImageFromGallery();
-    if (file != null) setState(() {
-      _document = file;
-      _autoCheck = null;
-    });
+    if (kIsWeb) {
+      final file = await _imagePicker.pickImageFromGallery();
+      if (file != null) setState(() { _document = file; _autoCheck = null; });
+      return;
+    }
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        final scheme = Theme.of(ctx).colorScheme;
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 36, height: 4,
+                  margin: const EdgeInsets.only(bottom: 12),
+                  decoration: BoxDecoration(
+                    color: scheme.onSurface.withOpacity(0.15),
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                ListTile(
+                  leading: Icon(Icons.photo_library_outlined,
+                      color: scheme.onSurface),
+                  title: const Text('Выбрать из галереи'),
+                  onTap: () => Navigator.pop(ctx, ImageSource.gallery),
+                ),
+                ListTile(
+                  leading: Icon(Icons.camera_alt_outlined,
+                      color: scheme.onSurface),
+                  title: const Text('Сфотографировать'),
+                  onTap: () => Navigator.pop(ctx, ImageSource.camera),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    if (source == null) return;
+    final file = source == ImageSource.gallery
+        ? await _imagePicker.pickImageFromGallery()
+        : await _imagePicker.pickImageFromCamera();
+    if (file != null) setState(() { _document = file; _autoCheck = null; });
   }
 
   Future<void> _runAutoCheck() async {
@@ -139,11 +187,15 @@ class _VerificationPageState extends State<VerificationPage> {
 
   @override
   Widget build(BuildContext context) {
+    final initialIndex = widget.mode == VerificationMode.manual ? 1 : 0;
     return DefaultTabController(
       length: 2,
+      initialIndex: initialIndex,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('Верификация'),
+          title: Text(widget.mode == VerificationMode.manual
+              ? 'Ручная проверка'
+              : 'Быстрая проверка'),
           bottom: const TabBar(
             tabs: [
               Tab(icon: Icon(Icons.bolt_rounded), text: 'Авто (10 мин)'),

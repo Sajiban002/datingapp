@@ -45,7 +45,7 @@ dependencies:
   uuid: ^4.3.3
 
   # voice calls (WebRTC)
-  flutter_webrtc: ^0.11.7
+  flutter_webrtc: ^0.13.1
 
   # video notes (telegram-style circle videos)
   camera: ^0.10.5+9

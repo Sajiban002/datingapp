@@ -2,6 +2,7 @@
 import 'package:dating_app/models/user_model.dart';
 import 'package:dating_app/pages/user_info_page.dart';
 import 'package:dating_app/theme/app_colors.dart';
+import 'package:dating_app/widgets/gender_icon.dart';
 import 'package:flutter/material.dart';
 
 class ProfileCard extends StatelessWidget {
@@ -44,12 +45,6 @@ class ProfileCard extends StatelessWidget {
             children: [
               _buildMainImage(),
               _buildOverlay(),
-              if (user.isOnline)
-                const Positioned(
-                  top: 16,
-                  right: 16,
-                  child: _OnlineDot(),
-                ),
               Positioned(
                 left: 20,
                 right: 20,
@@ -119,11 +114,12 @@ class ProfileCard extends StatelessWidget {
           gradient: LinearGradient(
             colors: [
               Colors.transparent,
-              Colors.black.withOpacity(0.55),
+              Colors.black.withOpacity(0.15),
+              Colors.black.withOpacity(0.70),
             ],
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            stops: const [0.55, 1.0],
+            stops: const [0.45, 0.72, 1.0],
           ),
         ),
       ),
@@ -135,140 +131,79 @@ class ProfileCard extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
+        // Name + age + gender + verification — one clean row
         Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             Flexible(
               child: Text(
                 user.nameAndAge,
-                style: Theme.of(context)
-                    .textTheme
-                    .headlineSmall
-                    ?.copyWith(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w700,
-                    ),
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 26,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.5,
+                  height: 1.1,
+                ),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
             ),
-            const SizedBox(width: 6),
-            if (user.hasVerificationBadge)
+            const SizedBox(width: 7),
+            GenderIcon(gender: user.gender, size: 20, onDark: true),
+            if (user.hasVerificationBadge) ...[
+              const SizedBox(width: 5),
               const Icon(Icons.verified_rounded,
-                  color: Colors.white, size: 22),
-          ],
-        ),
-        const SizedBox(height: 6),
-        _MiniVerificationLabel(verified: user.hasVerificationBadge),
-        if (user.city != null && user.city!.isNotEmpty) ...[
-          const SizedBox(height: 4),
-          Row(
-            children: [
-              const Icon(Icons.location_on_rounded,
-                  color: Colors.white70, size: 16),
-              const SizedBox(width: 4),
-              Flexible(
-                child: Text(
-                  user.city!,
-                  style: const TextStyle(color: Colors.white70, fontSize: 14),
+                  color: Colors.white, size: 18),
+            ],
+            if (user.isOnline) ...[
+              const SizedBox(width: 7),
+              Container(
+                width: 9,
+                height: 9,
+                decoration: BoxDecoration(
+                  color: const Color(0xFF2EE6A1),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.white, width: 1.5),
                 ),
               ),
             ],
-          ),
+          ],
+        ),
+        // City — subtle, compact
+        if (user.city != null && user.city!.isNotEmpty) ...[
+          const SizedBox(height: 5),
+          Row(children: [
+            const Icon(Icons.location_on_rounded,
+                color: Colors.white54, size: 13),
+            const SizedBox(width: 3),
+            Flexible(
+              child: Text(
+                user.city!,
+                style: const TextStyle(
+                  color: Colors.white54,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+          ]),
         ],
+        // About — single line, subtle
         if (user.about != null && user.about!.isNotEmpty) ...[
-          const SizedBox(height: 10),
+          const SizedBox(height: 7),
           Text(
             user.about!,
-            maxLines: 2,
+            maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(
-              color: Colors.white,
-              fontSize: 14,
-              height: 1.4,
+              color: Colors.white70,
+              fontSize: 13.5,
+              height: 1.35,
             ),
           ),
         ],
       ],
-    );
-  }
-}
-
-class _OnlineDot extends StatelessWidget {
-  const _OnlineDot({Key? key}) : super(key: key);
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: const [
-          _Dot(color: AppColors.online),
-          SizedBox(width: 6),
-          Text(
-            'Онлайн',
-            style: TextStyle(
-              color: AppColors.textPrimary,
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _Dot extends StatelessWidget {
-  final Color color;
-  const _Dot({Key? key, required this.color}) : super(key: key);
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 8,
-      height: 8,
-      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-    );
-  }
-}
-
-class _MiniVerificationLabel extends StatelessWidget {
-  final bool verified;
-  const _MiniVerificationLabel({required this.verified});
-
-  @override
-  Widget build(BuildContext context) {
-    final icon =
-        verified ? Icons.verified_rounded : Icons.shield_outlined;
-    final text = verified ? 'Верифицирован' : 'Не верифицирован';
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: Colors.white.withOpacity(0.18),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: Colors.white.withOpacity(0.35)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 12, color: Colors.white),
-          const SizedBox(width: 4),
-          Text(
-            text,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 11,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-        ],
-      ),
     );
   }
 }

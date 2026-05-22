@@ -1,4 +1,6 @@
 
+import 'dart:ui';
+
 import 'package:dating_app/models/room_model.dart';
 import 'package:dating_app/models/user_model.dart';
 import 'package:dating_app/pages/rooms/create_room_page.dart';
@@ -8,6 +10,7 @@ import 'package:dating_app/services/room_service.dart';
 import 'package:dating_app/theme/app_colors.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 class RoomsListPage extends StatefulWidget {
   const RoomsListPage({super.key});
@@ -19,8 +22,9 @@ class RoomsListPage extends StatefulWidget {
 class _RoomsListPageState extends State<RoomsListPage> {
   final _rooms = RoomService();
   final _firestore = FirestoreService();
+  final _searchCtrl = TextEditingController();
 
-  String _category = 'all';
+  String _searchQuery = '';
   bool _verifiedOnly = false;
   UserModel? _me;
 
@@ -28,6 +32,16 @@ class _RoomsListPageState extends State<RoomsListPage> {
   void initState() {
     super.initState();
     _loadMe();
+    _searchCtrl.addListener(() {
+      final q = _searchCtrl.text.trim().toLowerCase();
+      if (q != _searchQuery) setState(() => _searchQuery = q);
+    });
+  }
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
   }
 
   Future<void> _loadMe() async {
@@ -48,6 +62,12 @@ class _RoomsListPageState extends State<RoomsListPage> {
 
   Future<void> _openRoom(RoomModel room) async {
     if (_me == null) return;
+
+    // Closed room — only current participants may enter
+    if (room.isClosed && !room.participants.contains(_me!.uid)) {
+      _showInfo('Эта комната закрыта. Новых участников не принимают.');
+      return;
+    }
 
     if (room.verifiedOnly && !_me!.hasVerificationBadge) {
       _showInfo('В эту комнату могут войти только верифицированные.');
@@ -101,12 +121,78 @@ class _RoomsListPageState extends State<RoomsListPage> {
     ));
   }
 
+  Future<void> _leaveRoom(RoomModel room) async {
+    if (_me == null) return;
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('Покинуть комнату?'),
+        content: Text(
+          'Вы выйдете из «${room.title}». '
+          'Вернуться можно будет, только если комната останется открытой.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Отмена'),
+          ),
+          TextButton(
+            style: TextButton.styleFrom(foregroundColor: AppColors.error),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Покинуть'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+    try {
+      await _rooms.leave(room.id,
+          userId: _me!.uid, userName: _me!.name ?? '');
+      if (!mounted) return;
+      _showInfo('Вы покинули «${room.title}»');
+    } catch (e) {
+      if (!mounted) return;
+      _showInfo('Не удалось выйти: $e');
+    }
+  }
+
+  void _showRoomPreview(RoomModel room, Rect originRect) {
+    if (_me == null) return;
+    HapticFeedback.mediumImpact();
+    final isParticipant = room.participants.contains(_me!.uid);
+    showGeneralDialog(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'room-preview',
+      barrierColor: Colors.transparent,
+      transitionDuration: const Duration(milliseconds: 220),
+      pageBuilder: (_, __, ___) => const SizedBox.shrink(),
+      transitionBuilder: (ctx, anim, _, __) {
+        final t = Curves.easeOutCubic.transform(anim.value);
+        return _RoomPreviewOverlay(
+          room: room,
+          isParticipant: isParticipant,
+          originRect: originRect,
+          t: t,
+          onOpen: () {
+            Navigator.pop(ctx);
+            _openRoom(room);
+          },
+          onLeave: () {
+            Navigator.pop(ctx);
+            _leaveRoom(room);
+          },
+          onClose: () => Navigator.pop(ctx),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final dividerColor = Theme.of(context).dividerColor;
     return Scaffold(
-
       appBar: AppBar(
         title: const Text('Комнаты'),
         elevation: 0,
@@ -117,7 +203,7 @@ class _RoomsListPageState extends State<RoomsListPage> {
       ),
       body: Column(
         children: [
-          _buildFilters(),
+          _buildSearchBar(),
           Expanded(child: _buildList()),
         ],
       ),
@@ -132,73 +218,75 @@ class _RoomsListPageState extends State<RoomsListPage> {
     );
   }
 
-  Widget _buildFilters() {
+  Widget _buildSearchBar() {
     final scheme = Theme.of(context).colorScheme;
+    final dividerColor = Theme.of(context).dividerColor;
     return Container(
-      color: scheme.surface,
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
-      child: Column(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      decoration: BoxDecoration(
+        color: scheme.surface,
+        border: Border(bottom: BorderSide(color: dividerColor)),
+      ),
+      child: Row(
         children: [
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                _chip('Все', 'all'),
-                for (final c in roomCategories) ...[
-                  const SizedBox(width: 6),
-                  _chip('${c.emoji} ${c.label}', c.id),
-                ],
-              ],
+          Expanded(
+            child: Container(
+              height: 40,
+              decoration: BoxDecoration(
+                color: scheme.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: TextField(
+                controller: _searchCtrl,
+                style: TextStyle(fontSize: 14, color: scheme.onSurface),
+                cursorColor: AppColors.brand,
+                decoration: InputDecoration(
+                  isDense: true,
+                  hintText: 'Поиск по названию...',
+                  hintStyle: TextStyle(
+                    fontSize: 14,
+                    color: scheme.onSurface.withOpacity(0.45),
+                  ),
+                  prefixIcon: Icon(
+                    Icons.search_rounded,
+                    size: 18,
+                    color: scheme.onSurface.withOpacity(0.45),
+                  ),
+                  suffixIcon: _searchQuery.isNotEmpty
+                      ? IconButton(
+                          icon: Icon(
+                            Icons.close_rounded,
+                            size: 16,
+                            color: scheme.onSurface.withOpacity(0.55),
+                          ),
+                          onPressed: () {
+                            _searchCtrl.clear();
+                            setState(() => _searchQuery = '');
+                          },
+                        )
+                      : null,
+                  border: InputBorder.none,
+                  contentPadding:
+                      const EdgeInsets.symmetric(vertical: 10),
+                ),
+              ),
             ),
           ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              _VerifiedToggle(
-                value: _verifiedOnly,
-                onChanged: (v) => setState(() => _verifiedOnly = v),
-              ),
-              const Spacer(),
-            ],
+          const SizedBox(width: 8),
+          _VerifiedToggle(
+            value: _verifiedOnly,
+            onChanged: (v) => setState(() => _verifiedOnly = v),
           ),
         ],
       ),
     );
   }
 
-  Widget _chip(String label, String id) {
-    final isActive = _category == id;
-    final scheme = Theme.of(context).colorScheme;
-    final dividerColor = Theme.of(context).dividerColor;
-    return GestureDetector(
-      onTap: () => setState(() => _category = id),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 150),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-        decoration: BoxDecoration(
-          color: isActive ? scheme.onSurface : scheme.surface,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(
-            color: isActive ? scheme.onSurface : dividerColor,
-          ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w500,
-            color: isActive ? scheme.surface : scheme.onSurface,
-          ),
-        ),
-      ),
-    );
-  }
-
   Widget _buildList() {
+    final myUid = _me?.uid;
     return StreamBuilder<List<RoomModel>>(
       stream: _rooms.watchRooms(
         verifiedOnlyFilter: _verifiedOnly,
-        categoryId: _category == 'all' ? null : _category,
       ),
       builder: (context, snap) {
         if (snap.connectionState == ConnectionState.waiting) {
@@ -206,17 +294,41 @@ class _RoomsListPageState extends State<RoomsListPage> {
             child: CircularProgressIndicator(color: AppColors.brand),
           );
         }
-        final rooms = snap.data ?? [];
-        if (rooms.isEmpty) {
-          return const _EmptyState();
+        var rooms = snap.data ?? [];
+
+        // Hide closed rooms from users who are not a participant
+        rooms = rooms.where((r) {
+          if (!r.isClosed) return true;
+          return myUid != null && r.participants.contains(myUid);
+        }).toList();
+
+        // Apply search filter
+        if (_searchQuery.isNotEmpty) {
+          rooms = rooms
+              .where((r) =>
+                  r.title.toLowerCase().contains(_searchQuery) ||
+                  r.createdByName.toLowerCase().contains(_searchQuery))
+              .toList();
         }
-        return ListView.separated(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 90),
-          itemCount: rooms.length,
-          separatorBuilder: (_, __) => const SizedBox(height: 10),
-          itemBuilder: (_, i) => _RoomTile(
-            room: rooms[i],
-            onTap: () => _openRoom(rooms[i]),
+
+        if (rooms.isEmpty) {
+          return _EmptyState(isSearch: _searchQuery.isNotEmpty);
+        }
+        return NotificationListener<OverscrollIndicatorNotification>(
+          onNotification: (n) {
+            n.disallowIndicator();
+            return false;
+          },
+          child: ListView.separated(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 90),
+            itemCount: rooms.length,
+            separatorBuilder: (_, __) => const SizedBox(height: 10),
+            itemBuilder: (_, i) => _RoomTile(
+              room: rooms[i],
+              myUid: myUid,
+              onTap: () => _openRoom(rooms[i]),
+              onLongPress: (rect) => _showRoomPreview(rooms[i], rect),
+            ),
           ),
         );
       },
@@ -232,74 +344,100 @@ class _VerifiedToggle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final dividerColor = Theme.of(context).dividerColor;
-    final secondary = scheme.onSurface.withOpacity(0.65);
     return GestureDetector(
       onTap: () => onChanged(!value),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 150),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        padding: const EdgeInsets.all(8),
         decoration: BoxDecoration(
-          color: value ? AppColors.success.withOpacity(0.1) : scheme.surface,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(
-            color: value ? AppColors.success.withOpacity(0.4) : dividerColor,
-          ),
+          color: value
+              ? AppColors.success.withOpacity(0.12)
+              : scheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(12),
         ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              value
-                  ? Icons.verified_rounded
-                  : Icons.verified_outlined,
-              size: 16,
-              color: value ? AppColors.success : secondary,
-            ),
-            const SizedBox(width: 6),
-            Text(
-              'Только верифицированные',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-                color: value ? AppColors.success : secondary,
-              ),
-            ),
-          ],
+        child: Icon(
+          value ? Icons.verified_rounded : Icons.verified_outlined,
+          size: 20,
+          color: value ? AppColors.success : scheme.onSurface.withOpacity(0.5),
         ),
       ),
     );
   }
 }
 
-class _RoomTile extends StatelessWidget {
-  const _RoomTile({required this.room, required this.onTap});
+class _RoomTile extends StatefulWidget {
+  const _RoomTile({
+    required this.room,
+    required this.myUid,
+    required this.onTap,
+    this.onLongPress,
+  });
   final RoomModel room;
+  final String? myUid;
   final VoidCallback onTap;
+  final void Function(Rect rect)? onLongPress;
+
+  @override
+  State<_RoomTile> createState() => _RoomTileState();
+}
+
+class _RoomTileState extends State<_RoomTile> {
+  final _key = GlobalKey();
+  bool _pressed = false;
+
+  void _handleLongPress() {
+    final cb = widget.onLongPress;
+    if (cb == null) return;
+    final ctx = _key.currentContext;
+    if (ctx == null) return;
+    final box = ctx.findRenderObject() as RenderBox?;
+    if (box == null) return;
+    final offset = box.localToGlobal(Offset.zero);
+    cb(offset & box.size);
+  }
 
   @override
   Widget build(BuildContext context) {
+    final room = widget.room;
+    final myUid = widget.myUid;
     final cat = roomCategoryById(room.category);
     final scheme = Theme.of(context).colorScheme;
     final dividerColor = Theme.of(context).dividerColor;
     final altSurface = scheme.surfaceContainerHighest;
     final secondary = scheme.onSurface.withOpacity(0.65);
     final muted = scheme.onSurface.withOpacity(0.45);
-    return Material(
-      color: scheme.surface,
-      borderRadius: BorderRadius.circular(14),
-      child: InkWell(
+    final isParticipant = myUid != null && room.participants.contains(myUid);
+
+    return AnimatedScale(
+      scale: _pressed ? 0.97 : 1.0,
+      duration: const Duration(milliseconds: 120),
+      curve: Curves.easeOut,
+      child: Material(
+        key: _key,
+        color: scheme.surface,
         borderRadius: BorderRadius.circular(14),
-        onTap: onTap,
-        child: Container(
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          onTap: widget.onTap,
+          onLongPress:
+              widget.onLongPress == null ? null : _handleLongPress,
+          onHighlightChanged: (h) {
+            if (mounted) setState(() => _pressed = h);
+          },
+          child: Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: dividerColor),
+            border: Border.all(
+              color: room.isClosed
+                  ? scheme.onSurface.withOpacity(0.15)
+                  : dividerColor,
+            ),
           ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              // Category emoji icon
               Container(
                 width: 48,
                 height: 48,
@@ -316,6 +454,7 @@ class _RoomTile extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    // Title + badges
                     Row(
                       children: [
                         Flexible(
@@ -330,6 +469,34 @@ class _RoomTile extends StatelessWidget {
                             ),
                           ),
                         ),
+                        if (room.isClosed) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: scheme.onSurface.withOpacity(0.08),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.lock_rounded,
+                                    size: 11,
+                                    color: scheme.onSurface.withOpacity(0.5)),
+                                const SizedBox(width: 3),
+                                Text(
+                                  'Закрыта',
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w500,
+                                    color: scheme.onSurface.withOpacity(0.5),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                         if (room.verifiedOnly) ...[
                           const SizedBox(width: 6),
                           const Icon(Icons.verified_rounded,
@@ -340,10 +507,7 @@ class _RoomTile extends StatelessWidget {
                     const SizedBox(height: 3),
                     Text(
                       _buildMeta(room),
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: secondary,
-                      ),
+                      style: TextStyle(fontSize: 12, color: secondary),
                     ),
                     if (room.lastMessage.isNotEmpty) ...[
                       const SizedBox(height: 6),
@@ -351,15 +515,13 @@ class _RoomTile extends StatelessWidget {
                         room.lastMessage,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: muted,
-                        ),
+                        style: TextStyle(fontSize: 12, color: muted),
                       ),
                     ],
                   ],
                 ),
               ),
+              // Right column: occupancy + indicator
               Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
@@ -377,19 +539,28 @@ class _RoomTile extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
-                        color: room.isFull
-                            ? AppColors.error
-                            : secondary,
+                        color: room.isFull ? AppColors.error : secondary,
                       ),
                     ),
                   ),
                   const SizedBox(height: 6),
-                  Icon(Icons.chevron_right_rounded,
-                      size: 18, color: muted),
+                  if (isParticipant)
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        color: AppColors.success,
+                        shape: BoxShape.circle,
+                      ),
+                    )
+                  else
+                    Icon(Icons.chevron_right_rounded,
+                        size: 18, color: muted),
                 ],
               ),
             ],
           ),
+        ),
         ),
       ),
     );
@@ -405,7 +576,8 @@ class _RoomTile extends StatelessWidget {
 }
 
 class _EmptyState extends StatelessWidget {
-  const _EmptyState();
+  const _EmptyState({this.isSearch = false});
+  final bool isSearch;
 
   @override
   Widget build(BuildContext context) {
@@ -418,10 +590,14 @@ class _EmptyState extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.groups_rounded, size: 56, color: muted),
+            Icon(
+              isSearch ? Icons.search_off_rounded : Icons.groups_rounded,
+              size: 56,
+              color: muted,
+            ),
             const SizedBox(height: 12),
             Text(
-              'Пока нет комнат',
+              isSearch ? 'Ничего не найдено' : 'Пока нет комнат',
               style: TextStyle(
                 fontSize: 16,
                 fontWeight: FontWeight.w600,
@@ -430,7 +606,9 @@ class _EmptyState extends StatelessWidget {
             ),
             const SizedBox(height: 6),
             Text(
-              'Создайте первую — позовите других сыграть или просто пообщаться.',
+              isSearch
+                  ? 'Попробуйте изменить запрос.'
+                  : 'Создайте первую — позовите других сыграть или просто пообщаться.',
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 13,
@@ -438,6 +616,275 @@ class _EmptyState extends StatelessWidget {
                 height: 1.4,
               ),
             ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _RoomPreviewOverlay extends StatelessWidget {
+  const _RoomPreviewOverlay({
+    required this.room,
+    required this.isParticipant,
+    required this.originRect,
+    required this.t,
+    required this.onOpen,
+    required this.onLeave,
+    required this.onClose,
+  });
+
+  final RoomModel room;
+  final bool isParticipant;
+  final Rect originRect;
+  final double t;
+  final VoidCallback onOpen;
+  final VoidCallback onLeave;
+  final VoidCallback onClose;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final secondary = scheme.onSurface.withOpacity(0.65);
+    final size = MediaQuery.of(context).size;
+    final cat = roomCategoryById(room.category);
+
+    const menuWidth = 240.0;
+    final menuHeight = (isParticipant ? 2 : 1) * 48.0 + 56.0;
+    const gap = 10.0;
+
+    final scaledRectHeight = originRect.height * 1.04;
+    double tileTop = originRect.top;
+    double menuTop = tileTop + scaledRectHeight + gap;
+
+    final bottomLimit = size.height - MediaQuery.of(context).padding.bottom - 12;
+    if (menuTop + menuHeight > bottomLimit) {
+      tileTop = bottomLimit - menuHeight - gap - scaledRectHeight;
+      if (tileTop < MediaQuery.of(context).padding.top + 12) {
+        tileTop = MediaQuery.of(context).padding.top + 12;
+      }
+      menuTop = tileTop + scaledRectHeight + gap;
+    }
+
+    double menuLeft = originRect.left;
+    menuLeft = menuLeft.clamp(12.0, size.width - menuWidth - 12);
+
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: onClose,
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 10 * t, sigmaY: 10 * t),
+              child: Container(color: Colors.black.withOpacity(0.45 * t)),
+            ),
+          ),
+        ),
+
+        // Preview card scaled snapshot
+        Positioned(
+          left: originRect.left,
+          top: tileTop,
+          width: originRect.width,
+          child: IgnorePointer(
+            child: Transform.scale(
+              scale: 1.0 + 0.04 * t,
+              alignment: Alignment.center,
+              child: Material(
+                color: scheme.surface,
+                borderRadius: BorderRadius.circular(14),
+                child: Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: scheme.surface,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: room.isClosed
+                          ? scheme.onSurface.withOpacity(0.15)
+                          : Theme.of(context).dividerColor,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withOpacity(0.18),
+                        blurRadius: 24,
+                        offset: const Offset(0, 8),
+                      ),
+                    ],
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        width: 48,
+                        height: 48,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: scheme.surfaceContainerHighest,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text(cat.emoji,
+                            style: const TextStyle(fontSize: 22)),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              room.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                                color: scheme.onSurface,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              '${cat.label} · ${room.occupancy}/${room.maxParticipants}'
+                              '${isParticipant ? ' · вы внутри' : ''}',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: secondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+
+        // Floating menu
+        Positioned(
+          left: menuLeft,
+          top: menuTop,
+          width: menuWidth,
+          child: Opacity(
+            opacity: t,
+            child: Transform.scale(
+              scale: 0.9 + 0.1 * t,
+              alignment: Alignment.topLeft,
+              child: _PreviewMenu(
+                isParticipant: isParticipant,
+                isClosed: room.isClosed,
+                onOpen: onOpen,
+                onLeave: onLeave,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _PreviewMenu extends StatelessWidget {
+  const _PreviewMenu({
+    required this.isParticipant,
+    required this.isClosed,
+    required this.onOpen,
+    required this.onLeave,
+  });
+
+  final bool isParticipant;
+  final bool isClosed;
+  final VoidCallback onOpen;
+  final VoidCallback onLeave;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final bg = isDark ? const Color(0xFF1F1F28) : Colors.white;
+    final divider = isDark
+        ? Colors.white.withOpacity(0.06)
+        : Colors.black.withOpacity(0.06);
+
+    return Material(
+      color: Colors.transparent,
+      child: Container(
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(14),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withOpacity(0.30),
+              blurRadius: 24,
+              offset: const Offset(0, 8),
+            ),
+          ],
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _PreviewMenuItem(
+              icon: isParticipant
+                  ? Icons.chat_bubble_outline_rounded
+                  : Icons.login_rounded,
+              label: isParticipant
+                  ? 'Открыть чат'
+                  : (isClosed ? 'Посмотреть' : 'Войти в комнату'),
+              onTap: onOpen,
+            ),
+            if (isParticipant) ...[
+              Container(height: 0.6, color: divider),
+              _PreviewMenuItem(
+                icon: Icons.logout_rounded,
+                label: 'Покинуть комнату',
+                destructive: true,
+                onTap: onLeave,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PreviewMenuItem extends StatelessWidget {
+  const _PreviewMenuItem({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.destructive = false,
+  });
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final bool destructive;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final color = destructive
+        ? const Color(0xFFFF4D6D)
+        : (isDark ? Colors.white : Colors.black87);
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding:
+            const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w500,
+                  color: color,
+                ),
+              ),
+            ),
+            Icon(icon, size: 19, color: color),
           ],
         ),
       ),

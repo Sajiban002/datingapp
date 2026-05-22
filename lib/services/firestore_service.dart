@@ -742,13 +742,14 @@ class FirestoreService {
       final chatRef = _db.collection(_chatsCollection).doc(chatId);
       final messagesSnapshot = await chatRef
           .collection(_messagesCollection)
-          .where('senderId', isNotEqualTo: userId)
           .where('isRead', isEqualTo: false)
           .get();
 
       final batch = _db.batch();
       for (final doc in messagesSnapshot.docs) {
-        batch.update(doc.reference, {'isRead': true});
+        if (doc.data()['senderId'] != userId) {
+          batch.update(doc.reference, {'isRead': true});
+        }
       }
       await batch.commit();
 

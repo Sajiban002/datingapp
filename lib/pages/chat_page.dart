@@ -1,14 +1,20 @@
 
 import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:dating_app/models/chat_model.dart';
 import 'package:dating_app/pages/call_page.dart';
 import 'package:dating_app/services/call_service.dart';
 import 'package:dating_app/services/firestore_service.dart';
 import 'package:dating_app/services/moderation_service.dart';
 import 'package:dating_app/services/chat_photo_service.dart';
+import 'package:dating_app/services/image_picker_service.dart';
 import 'package:dating_app/services/voice_message_service.dart';
+import 'package:dating_app/widgets/image_cropper_page.dart';
+import 'package:dating_app/widgets/message_actions_overlay.dart';
 import 'package:dating_app/theme/app_colors.dart';
 import 'package:dating_app/utils/storage_error.dart';
 import 'package:dating_app/theme/room_themes.dart';
@@ -21,6 +27,7 @@ import 'package:dating_app/widgets/voice_player_bubble.dart';
 import 'package:dating_app/widgets/voice_recorder_button.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 import 'package:permission_handler/permission_handler.dart';
@@ -76,11 +83,18 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   Future<void> _loadMyVerification() async {
-    try {
-      final me = await _firestoreService.getUserProfile(_currentUserId);
-      if (!mounted) return;
-      setState(() => _meVerified = me?.hasVerificationBadge == true);
-    } catch (_) {}
+    for (int attempt = 0; attempt < 2; attempt++) {
+      try {
+        final me = await _firestoreService.getUserProfile(_currentUserId);
+        if (!mounted) return;
+        setState(() => _meVerified = me?.hasVerificationBadge == true);
+        return;
+      } catch (_) {
+        if (attempt == 0) {
+          await Future.delayed(const Duration(seconds: 2));
+        }
+      }
+    }
   }
 
   Future<void> _loadMyTheme() async {
@@ -338,9 +352,25 @@ class _ChatPageState extends State<ChatPage> {
       _showVerifiedRequired('фото');
       return;
     }
+    final imageService = ImagePickerService();
+    final cropped = await imageService.pickAndCrop(
+      context: context,
+      source: ImageSource.gallery,
+      shape: CropShape.free,
+      allowShapeChange: true,
+      title: 'Отправить фото',
+    );
+    if (cropped == null || !mounted) return;
+
     final picker = ChatPhotoService();
-    final file = await picker.pickFromGallery();
-    if (file == null || !mounted) return;
+    final XFile file;
+    if (cropped is File) {
+      file = XFile(cropped.path);
+    } else if (cropped is Uint8List) {
+      file = XFile.fromData(cropped, name: 'photo.png', mimeType: 'image/png');
+    } else {
+      return;
+    }
     setState(() => _uploadingPhoto = true);
     try {
       final uploaded = await picker.upload(
@@ -406,6 +436,64 @@ class _ChatPageState extends State<ChatPage> {
         SnackBar(content: Text('Не удалось удалить: $e')),
       );
     }
+  }
+
+  void _showMessageActions({
+    required Rect rect,
+    required Widget bubble,
+    required MessageModel message,
+    required bool isMe,
+  }) {
+    final actions = <MessageAction>[];
+
+    if (message.text.isNotEmpty && !message.isVoice && !message.isImage) {
+      actions.add(MessageAction(
+        icon: Icons.copy_rounded,
+        label: 'Копировать',
+        onTap: () {
+          Clipboard.setData(ClipboardData(text: message.text));
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Скопировано'),
+              behavior: SnackBarBehavior.floating,
+              duration: Duration(seconds: 1),
+            ),
+          );
+        },
+      ));
+    }
+
+    if (isMe) {
+      actions.add(MessageAction(
+        icon: Icons.delete_outline_rounded,
+        label: 'Удалить',
+        destructive: true,
+        onTap: () => _confirmDeleteMessage(message.id),
+      ));
+    } else {
+      actions.add(MessageAction(
+        icon: Icons.flag_outlined,
+        label: 'Пожаловаться',
+        destructive: true,
+        onTap: () {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Жалоба отправлена модератору'),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        },
+      ));
+    }
+
+    MessageActionsOverlay.show(
+      context: context,
+      originRect: rect,
+      bubble: bubble,
+      actions: actions,
+      isMe: isMe,
+    );
   }
 
   Future<void> _openThemePicker() async {
@@ -640,7 +728,8 @@ class _ChatPageState extends State<ChatPage> {
   PreferredSizeWidget _buildAppBar(RoomTheme theme) {
     return AppBar(
       backgroundColor: theme.appBarBg,
-      surfaceTintColor: theme.appBarBg,
+      surfaceTintColor: Colors.transparent,
+      scrolledUnderElevation: 0,
       foregroundColor: theme.textColor,
       elevation: 0,
       titleSpacing: 0,
@@ -730,10 +819,6 @@ class _ChatPageState extends State<ChatPage> {
         ),
         const SizedBox(width: 4),
       ],
-      bottom: PreferredSize(
-        preferredSize: const Size.fromHeight(1),
-        child: Container(height: 1, color: theme.border),
-      ),
     );
   }
 
@@ -762,18 +847,28 @@ class _ChatPageState extends State<ChatPage> {
             (snap.data ?? []).where((m) => !m.deleted).toList();
         if (messages.isEmpty) return _buildEmptyState(theme);
 
-        return ListView.builder(
-          controller: _scrollController,
-          reverse: true,
-          padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
-          itemCount: messages.length,
-          itemBuilder: (context, i) {
-            final m = messages[i];
-            final isMe = m.senderId == _currentUserId;
-            final prev = i + 1 < messages.length ? messages[i + 1] : null;
-            final next = i - 1 >= 0 ? messages[i - 1] : null;
+        return NotificationListener<OverscrollIndicatorNotification>(
+          onNotification: (notification) {
+            notification.disallowIndicator();
+            return false;
+          },
+          child: Container(
+            color: theme.background,
+            child: ListView.builder(
+            controller: _scrollController,
+            reverse: true,
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+            itemCount: messages.length + 1,
+            itemBuilder: (context, i) {
+              if (i == messages.length) {
+                return _buildConversationStart(theme, messages);
+              }
+              final m = messages[i];
+              final isMe = m.senderId == _currentUserId;
+              final prev = i + 1 < messages.length ? messages[i + 1] : null;
+              final next = i - 1 >= 0 ? messages[i - 1] : null;
 
-            final showDate = _shouldShowDate(m, prev);
+              final showDate = _shouldShowDate(m, prev);
             final groupWithPrev = prev != null &&
                 prev.senderId == m.senderId &&
                 m.timestamp
@@ -791,25 +886,84 @@ class _ChatPageState extends State<ChatPage> {
                         .abs() <
                     3;
 
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (showDate) _buildDateDivider(m.timestamp.toDate(), theme),
-                _MessageBubble(
-                  message: m,
-                  isMe: isMe,
-                  theme: theme,
-                  groupTop: groupWithPrev,
-                  groupBottom: groupWithNext,
-                  onLongPress: (isMe && !m.deleted)
-                      ? () => _confirmDeleteMessage(m.id)
-                      : null,
+              return _MessageEntry(
+                key: ValueKey(m.id),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (showDate) _buildDateDivider(m.timestamp.toDate(), theme),
+                    _MessageBubble(
+                      message: m,
+                      isMe: isMe,
+                      theme: theme,
+                      groupTop: groupWithPrev,
+                      groupBottom: groupWithNext,
+                      onLongPress: (!m.deleted)
+                          ? (rect, bubble) => _showMessageActions(
+                                rect: rect,
+                                bubble: bubble,
+                                message: m,
+                                isMe: isMe,
+                              )
+                          : null,
+                    ),
+                  ],
                 ),
-              ],
-            );
-          },
+              );
+            },
+            ),
+          ),
         );
       },
+    );
+  }
+
+  Widget _buildConversationStart(
+      RoomTheme theme, List<MessageModel> messages) {
+    String label = 'Начало диалога';
+    if (messages.isNotEmpty) {
+      final oldest = messages.last.timestamp.toDate();
+      final now = DateTime.now();
+      final daysAgo = now.difference(oldest).inDays;
+      if (daysAgo < 1) {
+        label = 'Начало диалога · сегодня';
+      } else if (daysAgo < 7) {
+        label = 'Начало диалога · $daysAgo дн. назад';
+      } else {
+        label =
+            'Начало диалога · ${DateFormat('d MMMM y', 'ru').format(oldest)}';
+      }
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 18, 24, 24),
+      child: Column(
+        children: [
+          Container(
+            width: 52,
+            height: 52,
+            decoration: BoxDecoration(
+              color: theme.surfaceCard,
+              shape: BoxShape.circle,
+              border: Border.all(color: theme.border),
+            ),
+            child: Icon(
+              Icons.chat_bubble_outline_rounded,
+              size: 22,
+              color: theme.subtleText,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            label,
+            textAlign: TextAlign.center,
+            style: GoogleFonts.poppins(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w500,
+              color: theme.subtleText,
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -1047,7 +1201,7 @@ class _ChatPageState extends State<ChatPage> {
   }
 }
 
-class _MessageBubble extends StatelessWidget {
+class _MessageBubble extends StatefulWidget {
   const _MessageBubble({
     required this.message,
     required this.isMe,
@@ -1062,27 +1216,61 @@ class _MessageBubble extends StatelessWidget {
   final RoomTheme theme;
   final bool groupTop;
   final bool groupBottom;
-  final VoidCallback? onLongPress;
+  final void Function(Rect rect, Widget bubble)? onLongPress;
+
+  @override
+  State<_MessageBubble> createState() => _MessageBubbleState();
+}
+
+class _MessageBubbleState extends State<_MessageBubble> {
+  final _bubbleKey = GlobalKey();
+  bool _pressed = false;
+
+  void _handleLongPress() {
+    final cb = widget.onLongPress;
+    if (cb == null) return;
+    final ctx = _bubbleKey.currentContext;
+    if (ctx == null) return;
+    final box = ctx.findRenderObject() as RenderBox?;
+    if (box == null) return;
+    final offset = box.localToGlobal(Offset.zero);
+    final rect = offset & box.size;
+    cb(rect, _buildSnapshotBubble());
+  }
+
+  Widget _buildSnapshotBubble() {
+    return _MessageBubble(
+      message: widget.message,
+      isMe: widget.isMe,
+      theme: widget.theme,
+      groupTop: widget.groupTop,
+      groupBottom: widget.groupBottom,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    final topRadius = groupTop
-        ? Radius.circular(isMe ? 18 : 6)
+    final topRadius = widget.groupTop
+        ? Radius.circular(widget.isMe ? 18 : 6)
         : const Radius.circular(18);
-    final bottomRadius = groupBottom
-        ? Radius.circular(isMe ? 6 : 18)
+    final bottomRadius = widget.groupBottom
+        ? Radius.circular(widget.isMe ? 6 : 18)
         : const Radius.circular(18);
     final radius = BorderRadius.only(
-      topLeft: isMe ? const Radius.circular(18) : topRadius,
-      topRight: isMe ? topRadius : const Radius.circular(18),
-      bottomLeft: isMe ? const Radius.circular(18) : bottomRadius,
-      bottomRight: isMe ? bottomRadius : const Radius.circular(18),
+      topLeft: widget.isMe ? const Radius.circular(18) : topRadius,
+      topRight: widget.isMe ? topRadius : const Radius.circular(18),
+      bottomLeft: widget.isMe ? const Radius.circular(18) : bottomRadius,
+      bottomRight: widget.isMe ? bottomRadius : const Radius.circular(18),
     );
 
-    final bubbleColor = isMe ? theme.mineBubble : theme.otherBubble;
-    final textColor = isMe
-        ? (theme.isDark ? Colors.white : Colors.black87)
-        : theme.textColor;
+    final bubbleColor = widget.isMe ? widget.theme.mineBubble : widget.theme.otherBubble;
+    final textColor = widget.isMe
+        ? (widget.theme.isDark ? Colors.white : Colors.black87)
+        : widget.theme.textColor;
+    final message = widget.message;
+    final isMe = widget.isMe;
+    final theme = widget.theme;
+    final groupBottom = widget.groupBottom;
 
     return Padding(
       padding: EdgeInsets.only(bottom: groupBottom ? 2 : 8),
@@ -1093,17 +1281,28 @@ class _MessageBubble extends StatelessWidget {
             maxWidth: MediaQuery.of(context).size.width * 0.75,
           ),
           child: GestureDetector(
-            onLongPress: onLongPress,
-            child: Column(
-            crossAxisAlignment:
-                isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _bubbleContent(
-                bubbleColor: bubbleColor,
-                radius: radius,
-                textColor: textColor,
-              ),
+            onLongPress: _handleLongPress,
+            onTapDown: (_) => setState(() => _pressed = true),
+            onTapCancel: () => setState(() => _pressed = false),
+            onTapUp: (_) => setState(() => _pressed = false),
+            child: AnimatedScale(
+              scale: _pressed ? 0.97 : 1.0,
+              duration: const Duration(milliseconds: 120),
+              curve: Curves.easeOut,
+              alignment:
+                  isMe ? Alignment.centerRight : Alignment.centerLeft,
+              child: Container(
+                key: _bubbleKey,
+                child: Column(
+                crossAxisAlignment:
+                    isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _bubbleContent(
+                    bubbleColor: bubbleColor,
+                    radius: radius,
+                    textColor: textColor,
+                  ),
               if (!groupBottom)
                 Padding(
                   padding: const EdgeInsets.only(top: 3, left: 4, right: 4),
@@ -1132,8 +1331,10 @@ class _MessageBubble extends StatelessWidget {
                     ],
                   ),
                 ),
-            ],
-          ),
+                ],
+                ),
+              ),
+            ),
           ),
         ),
       ),
@@ -1145,6 +1346,9 @@ class _MessageBubble extends StatelessWidget {
     required BorderRadius radius,
     required Color textColor,
   }) {
+    final message = widget.message;
+    final theme = widget.theme;
+    final isMe = widget.isMe;
     if (message.deleted) {
       return Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -1239,6 +1443,53 @@ class _MessageBubble extends StatelessWidget {
                 color: textColor,
               ),
             ),
+    );
+  }
+}
+
+class _MessageEntry extends StatefulWidget {
+  const _MessageEntry({super.key, required this.child});
+  final Widget child;
+
+  @override
+  State<_MessageEntry> createState() => _MessageEntryState();
+}
+
+class _MessageEntryState extends State<_MessageEntry>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 280),
+    );
+    _ctrl.forward();
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _ctrl,
+      builder: (context, child) {
+        final t = Curves.easeOutCubic.transform(_ctrl.value);
+        return Opacity(
+          opacity: t,
+          child: Transform.translate(
+            offset: Offset(0, (1 - t) * 12),
+            child: child,
+          ),
+        );
+      },
+      child: widget.child,
     );
   }
 }

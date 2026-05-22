@@ -83,9 +83,6 @@ class _AdminReportsPanelState extends State<AdminReportsPanel> {
       stream: _moderation.watchReports(status: _selectedFilter),
       builder: (context, snap) {
         if (snap.hasError) {
-          // Не вываливаем сырой стек/URL Firestore — это пугает и не помогает.
-          // Чаще всего это «нет composite-индекса» сразу после деплоя:
-          // подсказываем человеку, а в консоль роняем подробности.
           // ignore: avoid_print
           print('[AdminReportsPanel] stream error: ${snap.error}');
           return Center(

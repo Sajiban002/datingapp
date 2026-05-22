@@ -8,12 +8,14 @@ import 'package:dating_app/services/voice_message_service.dart';
 import 'package:dating_app/theme/app_colors.dart';
 import 'package:dating_app/theme/room_themes.dart';
 import 'package:dating_app/utils/storage_error.dart';
+import 'package:dating_app/widgets/message_actions_overlay.dart';
 import 'package:dating_app/widgets/sticker_picker_sheet.dart';
 import 'package:dating_app/widgets/video_note_bubble.dart';
 import 'package:dating_app/widgets/video_note_recorder.dart';
 import 'package:dating_app/widgets/voice_player_bubble.dart';
 import 'package:dating_app/widgets/voice_recorder_button.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 class RoomChatPage extends StatefulWidget {
   const RoomChatPage({super.key, required this.roomId, required this.me});
@@ -197,6 +199,46 @@ class _RoomChatPageState extends State<RoomChatPage> {
     Navigator.pop(context);
   }
 
+  Future<void> _toggleClosed(RoomModel room) async {
+    final closing = !room.isClosed;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: Text(closing ? 'Закрыть комнату?' : 'Открыть комнату?'),
+        content: Text(
+          closing
+              ? 'Новые участники не смогут найти и войти в комнату. '
+                'Те, кто уже внутри, останутся.'
+              : 'Комната снова появится в общем списке и будет доступна всем.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Отмена'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(closing ? 'Закрыть' : 'Открыть'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      if (closing) {
+        await _rooms.closeRoom(widget.roomId, userId: widget.me.uid);
+      } else {
+        await _rooms.reopenRoom(widget.roomId, userId: widget.me.uid);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('Не удалось: $e'),
+        behavior: SnackBarBehavior.floating,
+      ));
+    }
+  }
+
   void _openMembers(RoomModel room) {
     Navigator.push(
       context,
@@ -273,6 +315,8 @@ class _RoomChatPageState extends State<RoomChatPage> {
           body: SafeArea(
             child: Column(
               children: [
+                if (room != null && room.isClosed)
+                  _ClosedBanner(theme: theme),
                 Expanded(child: _buildMessages(theme, room)),
                 _buildComposer(theme, room),
               ],
@@ -323,6 +367,12 @@ class _RoomChatPageState extends State<RoomChatPage> {
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
+                          if (room.isClosed) ...[
+                            const SizedBox(width: 6),
+                            Icon(Icons.lock_rounded,
+                                size: 13,
+                                color: theme.subtleText),
+                          ],
                           if (room.verifiedOnly) ...[
                             const SizedBox(width: 6),
                             const Icon(Icons.verified_rounded,
@@ -331,8 +381,8 @@ class _RoomChatPageState extends State<RoomChatPage> {
                         ],
                       ),
                       Text(
-                        '${room.occupancy}/${room.maxParticipants} · '
-                        '${roomCategoryById(room.category).label}',
+                        '${room.occupancy}/${room.maxParticipants}'
+                        '${room.isClosed ? ' · Закрыта' : ''}',
                         style: TextStyle(
                           fontSize: 11,
                           color: theme.subtleText,
@@ -372,6 +422,18 @@ class _RoomChatPageState extends State<RoomChatPage> {
           ),
           onPressed: () => _openThemePicker(theme),
         ),
+        // Close/reopen — visible only to the creator
+        if (room != null && room.createdBy == widget.me.uid)
+          IconButton(
+            tooltip: room.isClosed ? 'Открыть комнату' : 'Закрыть комнату',
+            icon: Icon(
+              room.isClosed
+                  ? Icons.lock_open_rounded
+                  : Icons.lock_outline_rounded,
+              color: room.isClosed ? AppColors.success : theme.textColor,
+            ),
+            onPressed: () => _toggleClosed(room),
+          ),
         IconButton(
           tooltip: 'Выйти из комнаты',
           icon: Icon(Icons.logout_rounded, color: theme.textColor),
@@ -413,6 +475,70 @@ class _RoomChatPageState extends State<RoomChatPage> {
         SnackBar(content: Text('Не удалось удалить: $e')),
       );
     }
+  }
+
+  void _showRoomMessageActions({
+    required Rect rect,
+    required Widget bubble,
+    required RoomMessage message,
+    required bool isMine,
+    required bool canDelete,
+  }) {
+    final actions = <MessageAction>[];
+
+    if (!message.isVoice && !message.isVideoNote && !message.isSticker &&
+        message.text.isNotEmpty) {
+      actions.add(MessageAction(
+        icon: Icons.copy_rounded,
+        label: 'Копировать',
+        onTap: () {
+          Clipboard.setData(ClipboardData(text: message.text));
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Скопировано'),
+              behavior: SnackBarBehavior.floating,
+              duration: Duration(seconds: 1),
+            ),
+          );
+        },
+      ));
+    }
+
+    if (canDelete) {
+      actions.add(MessageAction(
+        icon: Icons.delete_outline_rounded,
+        label: 'Удалить',
+        destructive: true,
+        onTap: () => _confirmDeleteRoomMessage(message.id),
+      ));
+    }
+
+    if (!isMine) {
+      actions.add(MessageAction(
+        icon: Icons.flag_outlined,
+        label: 'Пожаловаться',
+        destructive: true,
+        onTap: () {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Жалоба отправлена модератору'),
+              behavior: SnackBarBehavior.floating,
+            ),
+          );
+        },
+      ));
+    }
+
+    if (actions.isEmpty) return;
+
+    MessageActionsOverlay.show(
+      context: context,
+      originRect: rect,
+      bubble: bubble,
+      actions: actions,
+      isMe: isMine,
+    );
   }
 
   Widget _buildMessages(RoomTheme theme, RoomModel? room) {
@@ -472,8 +598,13 @@ class _RoomChatPageState extends State<RoomChatPage> {
                 theme: theme,
                 showAuthor: !isMine && !groupedWithPrev,
                 showAvatar: !isMine && !groupedWithPrev,
-                onLongPress:
-                    canDelete ? () => _confirmDeleteRoomMessage(m.id) : null,
+                onLongPress: (rect, bubble) => _showRoomMessageActions(
+                  rect: rect,
+                  bubble: bubble,
+                  message: m,
+                  isMine: isMine,
+                  canDelete: canDelete,
+                ),
               ));
             }
             return Column(
@@ -733,7 +864,7 @@ class _SystemBubble extends StatelessWidget {
   }
 }
 
-class _MessageBubble extends StatelessWidget {
+class _MessageBubble extends StatefulWidget {
   const _MessageBubble({
     required this.message,
     required this.isMine,
@@ -748,7 +879,43 @@ class _MessageBubble extends StatelessWidget {
   final RoomTheme theme;
   final bool showAuthor;
   final bool showAvatar;
-  final VoidCallback? onLongPress;
+  final void Function(Rect rect, Widget bubble)? onLongPress;
+
+  @override
+  State<_MessageBubble> createState() => _MessageBubbleState();
+}
+
+class _MessageBubbleState extends State<_MessageBubble> {
+  final _bubbleKey = GlobalKey();
+  bool _pressed = false;
+
+  RoomMessage get message => widget.message;
+  bool get isMine => widget.isMine;
+  RoomTheme get theme => widget.theme;
+  bool get showAuthor => widget.showAuthor;
+  bool get showAvatar => widget.showAvatar;
+
+  void _handleLongPress() {
+    final cb = widget.onLongPress;
+    if (cb == null) return;
+    final ctx = _bubbleKey.currentContext;
+    if (ctx == null) return;
+    final box = ctx.findRenderObject() as RenderBox?;
+    if (box == null) return;
+    final offset = box.localToGlobal(Offset.zero);
+    final rect = offset & box.size;
+    cb(rect, _snapshot());
+  }
+
+  Widget _snapshot() {
+    return _MessageBubble(
+      message: widget.message,
+      isMine: widget.isMine,
+      theme: widget.theme,
+      showAuthor: widget.showAuthor,
+      showAvatar: widget.showAvatar,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -786,7 +953,7 @@ class _MessageBubble extends StatelessWidget {
         ),
         child: Align(
           alignment: isMine ? Alignment.centerRight : Alignment.centerLeft,
-          child: bubble,
+          child: _wrapLongPress(bubble),
         ),
       );
     }
@@ -808,7 +975,7 @@ class _MessageBubble extends StatelessWidget {
         ),
         child: Align(
           alignment: isMine ? Alignment.centerRight : Alignment.centerLeft,
-          child: bubble,
+          child: _wrapLongPress(bubble),
         ),
       );
     }
@@ -861,10 +1028,7 @@ class _MessageBubble extends StatelessWidget {
       ),
     );
 
-    return GestureDetector(
-      onLongPress: onLongPress,
-      behavior: HitTestBehavior.opaque,
-      child: Padding(
+    return Padding(
       padding: EdgeInsets.only(
         top: showAuthor ? 8 : 2,
         bottom: 2,
@@ -908,13 +1072,29 @@ class _MessageBubble extends StatelessWidget {
                   constraints: BoxConstraints(
                     maxWidth: MediaQuery.of(context).size.width * 0.72,
                   ),
-                  child: bubble,
+                  child: _wrapLongPress(bubble),
                 ),
               ],
             ),
           ),
         ],
       ),
+    );
+  }
+
+  Widget _wrapLongPress(Widget child) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onLongPress: widget.onLongPress == null ? null : _handleLongPress,
+      onTapDown: (_) => setState(() => _pressed = true),
+      onTapCancel: () => setState(() => _pressed = false),
+      onTapUp: (_) => setState(() => _pressed = false),
+      child: AnimatedScale(
+        scale: _pressed ? 0.97 : 1.0,
+        duration: const Duration(milliseconds: 120),
+        curve: Curves.easeOut,
+        alignment: isMine ? Alignment.centerRight : Alignment.centerLeft,
+        child: Container(key: _bubbleKey, child: child),
       ),
     );
   }
@@ -1039,6 +1219,7 @@ class _ThemePickerSheet extends StatelessWidget {
   }
 }
 
+
 class _ThemeTile extends StatelessWidget {
   const _ThemeTile({
     required this.theme,
@@ -1068,67 +1249,63 @@ class _ThemeTile extends StatelessWidget {
           ),
         ),
         child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
+          mainAxisSize: MainAxisSize.min,
           children: [
             Expanded(
               child: Container(
                 decoration: BoxDecoration(
-                  color: theme.background,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: theme.border),
+                  color: theme.swatch,
+                  borderRadius: BorderRadius.circular(8),
                 ),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(6, 8, 14, 0),
-                      child: Container(
-                        height: 10,
-                        decoration: BoxDecoration(
-                          color: theme.otherBubble,
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(color: theme.border),
-                        ),
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(14, 0, 6, 8),
-                      child: Container(
-                        height: 10,
-                        decoration: BoxDecoration(
-                          color: theme.mineBubble,
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+                alignment: Alignment.center,
+                child: Text(theme.emoji,
+                    style: const TextStyle(fontSize: 18)),
               ),
             ),
-            const SizedBox(height: 6),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(theme.emoji,
-                    style: const TextStyle(fontSize: 11)),
-                const SizedBox(width: 3),
-                Flexible(
-                  child: Text(
-                    theme.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      color: titleColor,
-                    ),
-                  ),
-                ),
-              ],
+            const SizedBox(height: 5),
+            Text(
+              theme.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight:
+                    selected ? FontWeight.w600 : FontWeight.w400,
+                color: titleColor,
+              ),
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _ClosedBanner extends StatelessWidget {
+  const _ClosedBanner({required this.theme});
+  final RoomTheme theme;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      color: theme.systemBubble,
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(Icons.lock_rounded, size: 13, color: theme.subtleText),
+          const SizedBox(width: 6),
+          Text(
+            'Комната закрыта — новые участники не могут войти',
+            style: TextStyle(
+              fontSize: 12,
+              color: theme.subtleText,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ],
       ),
     );
   }

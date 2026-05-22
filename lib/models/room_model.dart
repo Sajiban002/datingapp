@@ -66,6 +66,9 @@ class RoomModel {
 
   final List<String> pendingRequests;
 
+  /// True when the creator has locked the room from new entrants.
+  final bool isClosed;
+
   RoomModel({
     required this.id,
     required this.title,
@@ -84,6 +87,7 @@ class RoomModel {
     this.theme = 'default',
     this.joinMode = RoomJoinMode.open,
     this.pendingRequests = const [],
+    this.isClosed = false,
   });
 
   int get occupancy => participants.length;
@@ -113,6 +117,7 @@ class RoomModel {
       joinMode: _parseJoinMode(data['joinMode'] as String?),
       pendingRequests:
           List<String>.from(data['pendingRequests'] ?? const []),
+      isClosed: data['closed'] == true,
     );
   }
 
@@ -134,6 +139,7 @@ class RoomModel {
       'theme': theme,
       'joinMode': joinMode.name,
       'pendingRequests': pendingRequests,
+      'closed': isClosed,
     };
   }
 }

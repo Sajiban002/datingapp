@@ -1,6 +1,7 @@
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dating_app/firebase_options.dart';
+import 'package:dating_app/pages/admin/admin_ml_monitor_panel.dart';
 import 'package:dating_app/pages/admin/admin_reports_panel.dart';
 import 'package:dating_app/pages/admin/admin_users_panel.dart';
 import 'package:dating_app/pages/admin/admin_verification_panel.dart';
@@ -89,7 +90,7 @@ class _AdminHomeShell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
-      length: 3,
+      length: 4,
       child: Scaffold(
         backgroundColor: AppColors.background,
         body: Column(
@@ -102,6 +103,8 @@ class _AdminHomeShell extends StatelessWidget {
                 indicatorWeight: 2.5,
                 labelColor: AppColors.textPrimary,
                 unselectedLabelColor: AppColors.textSecondary,
+                isScrollable: true,
+                tabAlignment: TabAlignment.start,
                 labelStyle: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
@@ -119,6 +122,10 @@ class _AdminHomeShell extends StatelessWidget {
                     icon: Icon(Icons.people_alt_rounded, size: 18),
                     text: 'Пользователи',
                   ),
+                  Tab(
+                    icon: Icon(Icons.smart_toy_rounded, size: 18),
+                    text: 'ML Мониторинг',
+                  ),
                 ],
               ),
             ),
@@ -130,6 +137,7 @@ class _AdminHomeShell extends StatelessWidget {
                   AdminVerificationPanel(),
                   AdminReportsPanel(),
                   AdminUsersPanel(),
+                  AdminMlMonitorPanel(),
                 ],
               ),
             ),

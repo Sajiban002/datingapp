@@ -15,7 +15,12 @@ class AdminVerificationPanel extends StatefulWidget {
 
 class _AdminVerificationPanelState extends State<AdminVerificationPanel> {
   final _service = VerificationService();
-  String _selectedFilter = 'pending';
+
+  /// 'pending' | 'approved' | 'rejected' | 'all'
+  String _selectedStatus = 'pending';
+
+  /// null = all types | 'auto' = AI | 'manual' = manual
+  String? _selectedMode;
 
   static const String _tag = 'AdminVerificationPanel';
 
@@ -25,41 +30,187 @@ class _AdminVerificationPanelState extends State<AdminVerificationPanel> {
       color: AppColors.background,
       child: Column(
         children: [
-          _buildFilterChips(),
+          _buildFilters(),
           Expanded(child: _buildVerificationList()),
         ],
       ),
     );
   }
 
-  Widget _buildFilterChips() {
+  // ── Filters ───────────────────────────────────────────────────────────────
+
+  Widget _buildFilters() {
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-      color: AppColors.surface,
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
+      decoration: const BoxDecoration(
+        color: AppColors.surface,
+        border: Border(bottom: BorderSide(color: AppColors.divider)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // ── Row 1: status filter ─────────────────────────────────────────
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                _filterChip('Ожидают', 'pending',
+                    icon: Icons.hourglass_empty_rounded),
+                const SizedBox(width: 8),
+                _filterChip('Одобрено', 'approved',
+                    icon: Icons.check_circle_rounded),
+                const SizedBox(width: 8),
+                _filterChip('Отклонено', 'rejected',
+                    icon: Icons.cancel_rounded),
+                const SizedBox(width: 8),
+                _filterChip('Все статусы', 'all',
+                    icon: Icons.list_rounded),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          // ── Row 2: segmented mode filter with counts ────────────────────
+          _buildModeSegmented(),
+        ],
+      ),
+    );
+  }
+
+  /// Segmented control style "Все / Ручная / ИИ" with real-time counts
+  /// derived from a side-stream of the same status filter.
+  Widget _buildModeSegmented() {
+    // Side query mirroring main filter (status only) — used purely to count
+    // manual vs AI requests so chips can show live numbers.
+    Query<Map<String, dynamic>> q =
+        FirebaseFirestore.instance.collection('verification_requests');
+    if (_selectedStatus != 'all') {
+      q = q.where('status', isEqualTo: _selectedStatus);
+    }
+
+    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+      stream: q.snapshots(),
+      builder: (context, snap) {
+        int total = 0, ai = 0, manual = 0;
+        if (snap.hasData) {
+          for (final d in snap.data!.docs) {
+            total++;
+            if (d.data()['mode'] == 'auto') {
+              ai++;
+            } else {
+              manual++;
+            }
+          }
+        }
+
+        return Container(
+          padding: const EdgeInsets.all(3),
+          decoration: BoxDecoration(
+            color: AppColors.surfaceAlt,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: AppColors.border),
+          ),
+          child: Row(children: [
+            Expanded(
+                child: _modeSegment(
+                    label: 'Все',
+                    value: null,
+                    count: total,
+                    icon: Icons.dynamic_feed_rounded,
+                    activeColor: AppColors.textPrimary)),
+            Expanded(
+                child: _modeSegment(
+                    label: 'Ручная',
+                    value: 'manual',
+                    count: manual,
+                    icon: Icons.person_rounded,
+                    activeColor: const Color(0xFF8B5CF6))),
+            Expanded(
+                child: _modeSegment(
+                    label: 'ИИ',
+                    value: 'auto',
+                    count: ai,
+                    icon: Icons.smart_toy_rounded,
+                    activeColor: AppColors.success)),
+          ]),
+        );
+      },
+    );
+  }
+
+  Widget _modeSegment({
+    required String label,
+    required String? value,
+    required int count,
+    required IconData icon,
+    required Color activeColor,
+  }) {
+    final isActive = _selectedMode == value;
+    return GestureDetector(
+      onTap: () => setState(() => _selectedMode = value),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        curve: Curves.easeOut,
+        padding: const EdgeInsets.symmetric(vertical: 9),
+        decoration: BoxDecoration(
+          color: isActive ? AppColors.surface : Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+          boxShadow: isActive
+              ? [
+                  BoxShadow(
+                    color: Colors.black.withOpacity(0.06),
+                    blurRadius: 6,
+                    offset: const Offset(0, 2),
+                  ),
+                ]
+              : null,
+        ),
         child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            _filterChip('Ожидают', 'pending'),
-            const SizedBox(width: 8),
-            _filterChip('Одобрено', 'approved'),
-            const SizedBox(width: 8),
-            _filterChip('Отклонено', 'rejected'),
-            const SizedBox(width: 8),
-            _filterChip('Все', 'all'),
+            Icon(icon,
+                size: 14,
+                color: isActive ? activeColor : AppColors.textSecondary),
+            const SizedBox(width: 6),
+            Text(label,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: isActive ? FontWeight.w700 : FontWeight.w500,
+                  color: isActive ? activeColor : AppColors.textSecondary,
+                )),
+            const SizedBox(width: 5),
+            Container(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+              decoration: BoxDecoration(
+                color: isActive
+                    ? activeColor.withOpacity(0.13)
+                    : AppColors.border.withOpacity(0.6),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                '$count',
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w800,
+                  color: isActive
+                      ? activeColor
+                      : AppColors.textMuted,
+                ),
+              ),
+            ),
           ],
         ),
       ),
     );
   }
 
-  Widget _filterChip(String label, String value) {
-    final isSelected = _selectedFilter == value;
+  Widget _filterChip(String label, String value, {IconData? icon}) {
+    final isSelected = _selectedStatus == value;
     return GestureDetector(
-      onTap: () => setState(() => _selectedFilter = value),
+      onTap: () => setState(() => _selectedStatus = value),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 150),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
         decoration: BoxDecoration(
           color: isSelected ? AppColors.textPrimary : AppColors.surface,
           borderRadius: BorderRadius.circular(999),
@@ -67,24 +218,37 @@ class _AdminVerificationPanelState extends State<AdminVerificationPanel> {
             color: isSelected ? AppColors.textPrimary : AppColors.border,
           ),
         ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w500,
-            color: isSelected ? Colors.white : AppColors.textPrimary,
-          ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (icon != null) ...[
+              Icon(icon,
+                  size: 13,
+                  color: isSelected ? Colors.white : AppColors.textSecondary),
+              const SizedBox(width: 5),
+            ],
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w500,
+                color: isSelected ? Colors.white : AppColors.textPrimary,
+              ),
+            ),
+          ],
         ),
       ),
     );
   }
 
+  // ── List ──────────────────────────────────────────────────────────────────
+
   Widget _buildVerificationList() {
     Query<Map<String, dynamic>> query =
         FirebaseFirestore.instance.collection('verification_requests');
 
-    if (_selectedFilter != 'all') {
-      query = query.where('status', isEqualTo: _selectedFilter);
+    if (_selectedStatus != 'all') {
+      query = query.where('status', isEqualTo: _selectedStatus);
     }
 
     query = query.orderBy('submittedAt', descending: true);
@@ -107,9 +271,19 @@ class _AdminVerificationPanelState extends State<AdminVerificationPanel> {
           );
         }
 
-        final requests = snapshot.data?.docs ?? [];
+        var docs = snapshot.data?.docs ?? [];
 
-        if (requests.isEmpty) {
+        // Client-side mode filter
+        if (_selectedMode != null) {
+          if (_selectedMode == 'auto') {
+            docs = docs.where((d) => d.data()['mode'] == 'auto').toList();
+          } else {
+            // manual = anything that is NOT 'auto' (null, 'manual', missing)
+            docs = docs.where((d) => d.data()['mode'] != 'auto').toList();
+          }
+        }
+
+        if (docs.isEmpty) {
           return Center(
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
@@ -118,7 +292,7 @@ class _AdminVerificationPanelState extends State<AdminVerificationPanel> {
                     size: 56, color: AppColors.textMuted),
                 const SizedBox(height: 12),
                 Text(
-                  _emptyText(_selectedFilter),
+                  _emptyText(),
                   style: const TextStyle(
                     fontSize: 15,
                     color: AppColors.textSecondary,
@@ -131,25 +305,30 @@ class _AdminVerificationPanelState extends State<AdminVerificationPanel> {
 
         return ListView.builder(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-          itemCount: requests.length,
+          itemCount: docs.length,
           itemBuilder: (context, index) {
-            return _buildVerificationCard(requests[index]);
+            return _buildVerificationCard(docs[index]);
           },
         );
       },
     );
   }
 
-  String _emptyText(String filter) {
-    switch (filter) {
+  String _emptyText() {
+    final modeLabel = _selectedMode == 'auto'
+        ? ' (ИИ)'
+        : _selectedMode == 'manual'
+            ? ' (ручная)'
+            : '';
+    switch (_selectedStatus) {
       case 'pending':
-        return 'Нет заявок на рассмотрении';
+        return 'Нет заявок на рассмотрении$modeLabel';
       case 'approved':
-        return 'Пока никого не одобрили';
+        return 'Пока никого не одобрили$modeLabel';
       case 'rejected':
-        return 'Отклонённых заявок нет';
+        return 'Отклонённых заявок нет$modeLabel';
       default:
-        return 'Заявок пока нет';
+        return 'Заявок пока нет$modeLabel';
     }
   }
 
@@ -158,6 +337,8 @@ class _AdminVerificationPanelState extends State<AdminVerificationPanel> {
     final data = request.data();
     final userId = data['userId'] as String? ?? request.id;
     final status = data['status'] as String? ?? 'pending';
+    final mode = data['mode'] as String?;
+    final isAI = mode == 'auto';
     final submittedAt = (data['submittedAt'] as Timestamp?)?.toDate();
     final selfieUrl = data['selfieUrl'] as String?;
     final documentUrl = data['documentUrl'] as String?;
@@ -175,9 +356,12 @@ class _AdminVerificationPanelState extends State<AdminVerificationPanel> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
+            // Status + mode + date row
             Row(
               children: [
                 _StatusPill(status: status),
+                const SizedBox(width: 8),
+                _ModeBadge(isAI: isAI),
                 const Spacer(),
                 if (submittedAt != null)
                   Text(
@@ -503,6 +687,8 @@ class _AdminVerificationPanelState extends State<AdminVerificationPanel> {
   }
 }
 
+// ── Sub-widgets ───────────────────────────────────────────────────────────────
+
 class _StatusPill extends StatelessWidget {
   const _StatusPill({required this.status});
   final String status;
@@ -553,6 +739,44 @@ class _StatusPill extends StatelessWidget {
               color: color,
               fontWeight: FontWeight.w600,
               fontSize: 12,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Badge showing whether verification was done by AI or manually.
+class _ModeBadge extends StatelessWidget {
+  const _ModeBadge({required this.isAI});
+  final bool isAI;
+
+  @override
+  Widget build(BuildContext context) {
+    final color =
+        isAI ? AppColors.success : const Color(0xFF8B5CF6);
+    final icon = isAI ? Icons.smart_toy_rounded : Icons.person_rounded;
+    final label = isAI ? 'ИИ' : 'Ручная';
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.08),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: color.withOpacity(0.3)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 11, color: color),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: color,
             ),
           ),
         ],

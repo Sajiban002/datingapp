@@ -63,12 +63,35 @@ class VideoNoteService {
   CameraLensDirection get activeLens => _activeLens;
 
   Future<bool> ensurePermissions() async {
+    if (kIsWeb) return true;
     try {
+      // Check current status before requesting – avoids a no-op request when
+      // permission was permanently denied (the dialog won't appear anyway).
+      final camStatus = await Permission.camera.status;
+      final micStatus = await Permission.microphone.status;
+
+      if (camStatus.isPermanentlyDenied || micStatus.isPermanentlyDenied) {
+        AppLogger.w(_tag, 'camera/mic permanently denied – must open settings');
+        return false;
+      }
+
       final cam = await Permission.camera.request();
       final mic = await Permission.microphone.request();
       return cam.isGranted && mic.isGranted;
     } catch (e, st) {
       AppLogger.e(_tag, 'permission request failed', error: e, stackTrace: st);
+      return false;
+    }
+  }
+
+  /// Returns true if the user has permanently denied camera or microphone.
+  Future<bool> isPermissionPermanentlyDenied() async {
+    if (kIsWeb) return false;
+    try {
+      final cam = await Permission.camera.status;
+      final mic = await Permission.microphone.status;
+      return cam.isPermanentlyDenied || mic.isPermanentlyDenied;
+    } catch (_) {
       return false;
     }
   }

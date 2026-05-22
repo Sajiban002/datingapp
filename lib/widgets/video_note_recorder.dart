@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import 'package:dating_app/services/video_note_service.dart';
 
@@ -20,6 +21,7 @@ class _VideoNoteRecorderState extends State<VideoNoteRecorder>
 
   bool _initializing = true;
   String? _error;
+  bool _permPermanentlyDenied = false;
 
   bool _isRecording = false;
   bool _locked = false;
@@ -49,8 +51,10 @@ class _VideoNoteRecorderState extends State<VideoNoteRecorder>
       setState(() => _initializing = false);
     } catch (e) {
       if (!mounted) return;
+      final permDenied = await _service.isPermissionPermanentlyDenied();
       setState(() {
         _initializing = false;
+        _permPermanentlyDenied = permDenied;
         _error = e.toString();
       });
     }
@@ -176,25 +180,59 @@ class _VideoNoteRecorderState extends State<VideoNoteRecorder>
   }
 
   Widget _buildError() {
+    final isPermErr = _permPermanentlyDenied ||
+        (_error?.toLowerCase().contains('разрешен') == true) ||
+        (_error?.toLowerCase().contains('permission') == true);
+
     return Padding(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(28),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           const Icon(Icons.videocam_off_rounded,
-              color: Colors.white70, size: 48),
-          const SizedBox(height: 14),
-          Text(
-            _error ?? 'Ошибка камеры',
-            textAlign: TextAlign.center,
-            style: const TextStyle(color: Colors.white70, fontSize: 14),
-          ),
+              color: Colors.white70, size: 52),
           const SizedBox(height: 18),
+          Text(
+            isPermErr
+                ? 'Нет доступа к камере или микрофону'
+                : 'Не удалось открыть камеру',
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            isPermErr
+                ? 'Разрешите доступ к камере и микрофону\nв настройках приложения, затем попробуйте снова.'
+                : 'Убедитесь, что камера не используется\nдругим приложением.',
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: Colors.white70, fontSize: 13, height: 1.5),
+          ),
+          const SizedBox(height: 24),
+          if (isPermErr)
+            OutlinedButton.icon(
+              onPressed: () async {
+                Navigator.of(context).pop(null);
+                await openAppSettings();
+              },
+              style: OutlinedButton.styleFrom(
+                foregroundColor: Colors.white,
+                side: const BorderSide(color: Colors.white54),
+                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+              ),
+              icon: const Icon(Icons.settings_outlined, size: 16),
+              label: const Text('Открыть настройки'),
+            ),
+          if (isPermErr) const SizedBox(height: 10),
           OutlinedButton(
             onPressed: () => Navigator.of(context).pop(null),
             style: OutlinedButton.styleFrom(
-              foregroundColor: Colors.white,
+              foregroundColor: Colors.white70,
               side: const BorderSide(color: Colors.white24),
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
             ),
             child: const Text('Закрыть'),
           ),

@@ -3,6 +3,7 @@ import 'dart:async';
 
 import 'package:dating_app/models/friend_request_model.dart';
 import 'package:dating_app/models/user_model.dart';
+import 'package:dating_app/widgets/gender_icon.dart';
 import 'package:dating_app/pages/chat_page.dart';
 import 'package:dating_app/pages/user_info_page.dart';
 import 'package:dating_app/services/firestore_service.dart';
@@ -634,8 +635,10 @@ class _UserResultTile extends StatelessWidget {
                             ),
                           ),
                         ),
+                        const SizedBox(width: 4),
+                        GenderIcon(gender: user.gender, size: 15),
                         if (user.hasVerificationBadge) ...[
-                          const SizedBox(width: 4),
+                          const SizedBox(width: 3),
                           Icon(Icons.verified_rounded,
                               size: 16, color: scheme.primary),
                         ],
@@ -844,8 +847,10 @@ class _FriendTile extends StatelessWidget {
                             ),
                           ),
                         ),
+                        const SizedBox(width: 4),
+                        GenderIcon(gender: user.gender, size: 15),
                         if (user.hasVerificationBadge) ...[
-                          const SizedBox(width: 4),
+                          const SizedBox(width: 3),
                           Icon(Icons.verified_rounded,
                               size: 16, color: scheme.primary),
                         ],

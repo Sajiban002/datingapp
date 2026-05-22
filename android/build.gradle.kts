@@ -29,8 +29,6 @@ subprojects {
     val newSubprojectBuildDir = newBuildDir.dir(project.name)
     project.layout.buildDirectory.value(newSubprojectBuildDir)
 
-    project.evaluationDependsOn(":app")
-
     afterEvaluate {
         if (project.hasProperty("android")) {
             val androidExt = project.extensions.findByName("android")

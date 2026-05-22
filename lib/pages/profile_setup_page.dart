@@ -5,9 +5,11 @@ import 'dart:typed_data';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dating_app/models/user_model.dart';
 import 'package:dating_app/pages/main_navigation_page.dart';
+import 'package:dating_app/services/image_picker_service.dart';
 import 'package:dating_app/services/storage_service.dart';
 import 'package:dating_app/theme/app_colors.dart';
 import 'package:dating_app/utils/app_logger.dart';
+import 'package:dating_app/widgets/image_cropper_page.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
@@ -26,7 +28,7 @@ class _ProfileSetupPageState extends State<ProfileSetupPage>
 
   final _formKey = GlobalKey<FormState>();
   final _storageService = StorageService();
-  final _imagePicker = ImagePicker();
+  final _imageService = ImagePickerService();
 
   late TabController _tabController;
   int _currentStep = 0;
@@ -82,26 +84,15 @@ class _ProfileSetupPageState extends State<ProfileSetupPage>
       return;
     }
     try {
-      if (kIsWeb) {
-        final XFile? image = await _imagePicker.pickImage(
-          source: ImageSource.gallery,
-          maxWidth: 1080,
-          imageQuality: 85,
-        );
-        if (image != null) {
-          final bytes = await image.readAsBytes();
-          setState(() => _selectedPhotos.add(bytes));
-        }
-      } else {
-        final images = await _imagePicker.pickMultiImage(
-          maxWidth: 1080,
-          imageQuality: 85,
-        );
-        for (final image in images) {
-          if (_selectedPhotos.length >= 6) break;
-          setState(() => _selectedPhotos.add(File(image.path)));
-        }
-      }
+      final image = await _imageService.pickAndCrop(
+        context: context,
+        source: ImageSource.gallery,
+        shape: CropShape.free,
+        allowShapeChange: true,
+        title: 'Фото профиля',
+      );
+      if (image == null) return;
+      setState(() => _selectedPhotos.add(image));
     } catch (e, st) {
       AppLogger.e('ProfileSetup', 'Ошибка при выборе фото',
           error: e, stackTrace: st);
@@ -111,18 +102,15 @@ class _ProfileSetupPageState extends State<ProfileSetupPage>
 
   Future<void> _pickCoverImage() async {
     try {
-      final XFile? image = await _imagePicker.pickImage(
+      final image = await _imageService.pickAndCrop(
+        context: context,
         source: ImageSource.gallery,
-        maxWidth: 1080,
-        imageQuality: 85,
+        shape: CropShape.banner,
+        allowShapeChange: false,
+        title: 'Шапка профиля',
       );
       if (image == null) return;
-      if (kIsWeb) {
-        final bytes = await image.readAsBytes();
-        setState(() => _coverImage = bytes);
-      } else {
-        setState(() => _coverImage = File(image.path));
-      }
+      setState(() => _coverImage = image);
     } catch (_) {
       _toast('Не удалось выбрать обложку', isError: true);
     }
@@ -570,14 +558,16 @@ class _ProfileSetupPageState extends State<ProfileSetupPage>
 
   Widget _buildBottomBar() {
     final isLast = _currentStep == _totalSteps - 1;
-    return SafeArea(
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(24, 12, 24, 16),
-        decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surface,
-          border:
-              Border(top: BorderSide(color: Theme.of(context).dividerColor)),
-        ),
+    return Container(
+      padding: EdgeInsets.fromLTRB(
+        24, 12, 24,
+        16 + MediaQuery.of(context).padding.bottom,
+      ),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surface,
+        border:
+            Border(top: BorderSide(color: Theme.of(context).dividerColor)),
+      ),
         child: Row(
           children: [
             if (_currentStep > 0)
@@ -619,7 +609,6 @@ class _ProfileSetupPageState extends State<ProfileSetupPage>
             ),
           ],
         ),
-      ),
     );
   }
 }

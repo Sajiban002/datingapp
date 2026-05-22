@@ -11,6 +11,7 @@ import 'package:dating_app/services/storage_service.dart';
 import 'package:dating_app/services/username_service.dart';
 import 'package:dating_app/theme/app_colors.dart';
 import 'package:dating_app/theme/theme_controller.dart';
+import 'package:dating_app/widgets/image_cropper_page.dart';
 import 'package:dating_app/widgets/sun_moon_toggle.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -30,8 +31,6 @@ class _MyProfilePageState extends State<MyProfilePage> {
   final ImagePickerService _imagePickerService = ImagePickerService();
   final User? currentUser = FirebaseAuth.instance.currentUser;
 
-  // Кешируем стрим, чтобы StreamBuilder не пересоздавал подписку на каждый
-  // setState/смену темы — это убирает мигание баннера и аватарки.
   Stream<UserModel>? _profileStream;
 
   bool _isUpdatingAvatar = false;
@@ -113,9 +112,13 @@ class _MyProfilePageState extends State<MyProfilePage> {
     _showImageSourceDialog((source) async {
       setState(() => _isUpdatingAvatar = true);
       try {
-        final image = source == ImageSource.gallery
-            ? await _imagePickerService.pickImageFromGallery()
-            : await _imagePickerService.pickImageFromCamera();
+        final image = await _imagePickerService.pickAndCrop(
+          context: context,
+          source: source,
+          shape: CropShape.square,
+          allowShapeChange: false,
+          title: 'Фото профиля',
+        );
         if (image != null) {
           final url =
               await _storageService.uploadUserPhoto(currentUser!.uid, image);
@@ -137,9 +140,13 @@ class _MyProfilePageState extends State<MyProfilePage> {
     _showImageSourceDialog((source) async {
       setState(() => _isUploadingBanner = true);
       try {
-        final image = source == ImageSource.gallery
-            ? await _imagePickerService.pickImageFromGallery()
-            : await _imagePickerService.pickImageFromCamera();
+        final image = await _imagePickerService.pickAndCrop(
+          context: context,
+          source: source,
+          shape: CropShape.banner,
+          allowShapeChange: false,
+          title: 'Шапка профиля',
+        );
         if (image != null) {
           final url =
               await _storageService.uploadUserPhoto(currentUser!.uid, image);
@@ -164,9 +171,13 @@ class _MyProfilePageState extends State<MyProfilePage> {
     _showImageSourceDialog((source) async {
       setState(() => _isAddingPhoto = true);
       try {
-        final image = source == ImageSource.gallery
-            ? await _imagePickerService.pickImageFromGallery()
-            : await _imagePickerService.pickImageFromCamera();
+        final image = await _imagePickerService.pickAndCrop(
+          context: context,
+          source: source,
+          shape: CropShape.free,
+          allowShapeChange: true,
+          title: 'Фото в альбом',
+        );
         if (image != null) {
           final url =
               await _storageService.uploadUserPhoto(currentUser!.uid, image);
@@ -275,8 +286,9 @@ class _MyProfilePageState extends State<MyProfilePage> {
 
     if (confirm != true) return;
 
-    Navigator.of(context).popUntil((route) => route.isFirst);
     await _authService.signOut();
+    if (!mounted) return;
+    Navigator.of(context).popUntil((route) => route.isFirst);
   }
 
   void _toast(String msg, {bool isError = false}) {
@@ -450,26 +462,6 @@ class _MyProfilePageState extends State<MyProfilePage> {
           ),
           const SizedBox(height: 4),
           _buildUsernameChip(user),
-          if (user.city?.isNotEmpty == true) ...[
-            const SizedBox(height: 4),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.location_on_rounded,
-                    color: scheme.onSurface.withOpacity(0.5), size: 15),
-                const SizedBox(width: 3),
-                Flexible(
-                  child: Text(
-                    user.city!,
-                    style: TextStyle(
-                      color: scheme.onSurface.withOpacity(0.7),
-                      fontSize: 13.5,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ],
           const SizedBox(height: 16),
         ],
       ),
@@ -703,7 +695,7 @@ class _MyProfilePageState extends State<MyProfilePage> {
       children: [
         _buildAboutSection(user.about ?? ''),
         const SizedBox(height: 12),
-        _buildVerificationCard(user),
+        _buildVerificationSection(user),
         const SizedBox(height: 12),
         _buildBlockedCard(),
         const SizedBox(height: 12),
@@ -840,12 +832,277 @@ class _MyProfilePageState extends State<MyProfilePage> {
     );
   }
 
-  Widget _buildVerificationCard(UserModel user) {
+  Widget _buildVerificationSection(UserModel user) {
     final status = user.verificationStatus;
+
+    if (status == VerificationStatus.approved ||
+        status == VerificationStatus.pending ||
+        status == VerificationStatus.autoPending) {
+      return _buildVerificationStatusCard(status);
+    }
+
+    // notSubmitted или rejected — показываем 2 кнопки выбора
+    return StreamBuilder<bool>(
+      stream: _mlEnabledStream(),
+      initialData: true,
+      builder: (context, snap) {
+        final mlEnabled = snap.data ?? true;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (status == VerificationStatus.rejected)
+              _buildRejectedBanner(),
+            const SizedBox(height: 4),
+            _buildQuickVerificationCard(mlEnabled),
+            const SizedBox(height: 10),
+            _buildManualVerificationCard(),
+          ],
+        );
+      },
+    );
+  }
+
+  Stream<bool> _mlEnabledStream() {
+    return FirebaseFirestore.instance
+        .collection('settings')
+        .doc('verification')
+        .snapshots()
+        .map((doc) => doc.data()?['mlEnabled'] as bool? ?? true);
+  }
+
+  Widget _buildRejectedBanner() {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppColors.error.withOpacity(0.08),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.error.withOpacity(0.25)),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.error_outline_rounded, color: AppColors.error, size: 18),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'Верификация отклонена. Попробуйте снова.',
+              style: TextStyle(
+                fontSize: 13,
+                color: AppColors.error,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildQuickVerificationCard(bool mlEnabled) {
+    final scheme = Theme.of(context).colorScheme;
+    const green = Color(0xFF22C55E);
+
+    if (!mlEnabled) {
+      // ML выключен админом — показываем замок
+      return Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: scheme.outlineVariant),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 48,
+              height: 48,
+              decoration: BoxDecoration(
+                color: scheme.onSurface.withOpacity(0.07),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(Icons.lock_rounded,
+                  color: scheme.onSurface.withOpacity(0.4)),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [
+                    Text('Быстрая проверка',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: scheme.onSurface.withOpacity(0.45),
+                        )),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 7, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: scheme.onSurface.withOpacity(0.08),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text('Недоступно',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600,
+                            color: scheme.onSurface.withOpacity(0.45),
+                          )),
+                    ),
+                  ]),
+                  const SizedBox(height: 3),
+                  Text('Произошли технические неполадки',
+                      style: TextStyle(
+                          fontSize: 12.5,
+                          color: scheme.onSurface.withOpacity(0.4))),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Material(
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(16),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute(
+              builder: (_) => const VerificationPage(mode: VerificationMode.auto)),
+        ),
+        child: Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: green.withOpacity(0.07),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: green.withOpacity(0.35)),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: green.withOpacity(0.15),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Icon(Icons.bolt_rounded, color: green, size: 26),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(children: [
+                      const Text('Быстрая проверка',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF166534),
+                          )),
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 7, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: green.withOpacity(0.18),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: const Text('Рекомендовано',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF166534),
+                            )),
+                      ),
+                    ]),
+                    const SizedBox(height: 3),
+                    Text('ML-проверка за 5–10 минут',
+                        style: TextStyle(
+                            fontSize: 12.5,
+                            color: green.withOpacity(0.85))),
+                  ],
+                ),
+              ),
+              Icon(Icons.arrow_forward_ios_rounded,
+                  size: 14, color: green.withOpacity(0.6)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildManualVerificationCard() {
+    final scheme = Theme.of(context).colorScheme;
+    const yellow = Color(0xFFF59E0B);
+
+    return Material(
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(16),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: () => Navigator.of(context).push(
+          MaterialPageRoute(
+              builder: (_) => const VerificationPage(mode: VerificationMode.manual)),
+        ),
+        child: Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: yellow.withOpacity(0.07),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: yellow.withOpacity(0.35)),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 48,
+                height: 48,
+                decoration: BoxDecoration(
+                  color: yellow.withOpacity(0.15),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Icon(Icons.assignment_ind_rounded,
+                    color: yellow, size: 24),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Ручная проверка',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF92400E),
+                        )),
+                    const SizedBox(height: 3),
+                    Text('Модератор рассмотрит за 24 часа',
+                        style: TextStyle(
+                            fontSize: 12.5,
+                            color: yellow.withOpacity(0.85))),
+                  ],
+                ),
+              ),
+              Icon(Icons.arrow_forward_ios_rounded,
+                  size: 14, color: yellow.withOpacity(0.6)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildVerificationStatusCard(VerificationStatus status) {
+    final scheme = Theme.of(context).colorScheme;
     String title;
     String subtitle;
     Color color;
     IconData icon;
+
     switch (status) {
       case VerificationStatus.approved:
         title = 'Профиль подтверждён';
@@ -854,37 +1111,23 @@ class _MyProfilePageState extends State<MyProfilePage> {
         icon = Icons.verified_rounded;
         break;
       case VerificationStatus.pending:
-        title = 'Верификация на рассмотрении';
-        subtitle = 'Обычно это занимает до 24 часов';
+        title = 'На ручной проверке';
+        subtitle = 'Обычно до 24 часов';
         color = AppColors.warning;
         icon = Icons.hourglass_bottom_rounded;
         break;
       case VerificationStatus.autoPending:
-        title = 'Идёт авто-проверка';
-        subtitle = 'Результат появится в течение 10 минут';
+        title = 'Идёт ML-проверка';
+        subtitle = 'Результат через 5–10 минут';
         color = AppColors.brand;
         icon = Icons.bolt_rounded;
         break;
-      case VerificationStatus.rejected:
-        title = 'Верификация отклонена';
-        subtitle = 'Отправьте фото повторно';
-        color = AppColors.error;
-        icon = Icons.error_outline_rounded;
-        break;
-      case VerificationStatus.notSubmitted:
-        title = 'Пройти верификацию';
-        subtitle = 'Получите синюю галочку';
-        color = AppColors.info;
-        icon = Icons.shield_outlined;
+      default:
+        return const SizedBox.shrink();
     }
 
-    final scheme = Theme.of(context).colorScheme;
     return _CardContainer(
-      onTap: () {
-        Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => const VerificationPage()),
-        );
-      },
+      onTap: null,
       child: Row(
         children: [
           Container(
@@ -914,8 +1157,6 @@ class _MyProfilePageState extends State<MyProfilePage> {
               ],
             ),
           ),
-          Icon(Icons.arrow_forward_ios_rounded,
-              size: 14, color: scheme.onSurface.withOpacity(0.5)),
         ],
       ),
     );

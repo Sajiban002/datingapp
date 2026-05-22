@@ -7,6 +7,7 @@ import 'package:dating_app/theme/theme_controller.dart';
 import 'package:dating_app/theme/theme_reveal_scope.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
+import 'package:intl/date_symbol_data_local.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -14,6 +15,8 @@ Future<void> main() async {
   await Firebase.initializeApp(
     options: DefaultFirebaseOptions.currentPlatform,
   );
+
+  await initializeDateFormatting('ru', null);
 
   await themeController.load();
 

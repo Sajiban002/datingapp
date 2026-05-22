@@ -1,6 +1,6 @@
 import 'package:flutter/foundation.dart' show kIsWeb;
-import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
+import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 
 import 'package:dating_app/utils/app_logger.dart';
 
@@ -23,7 +23,40 @@ class DocumentCheckResult {
 }
 
 class DocumentVerificationService {
+  DocumentVerificationService._internal();
+
+  static final DocumentVerificationService _instance =
+      DocumentVerificationService._internal();
+  factory DocumentVerificationService() => _instance;
+
   static const _tag = 'DocVerify';
+  static const double _matchThreshold = 0.65;
+
+  TextRecognizer? _recognizer;
+  FaceDetector? _faceDetector;
+
+  TextRecognizer _getRecognizer() {
+    return _recognizer ??=
+        TextRecognizer(script: TextRecognitionScript.latin);
+  }
+
+  FaceDetector _getFaceDetector() {
+    return _faceDetector ??= FaceDetector(
+      options: FaceDetectorOptions(
+        performanceMode: FaceDetectorMode.fast,
+        enableLandmarks: false,
+        enableContours: false,
+        enableClassification: false,
+      ),
+    );
+  }
+
+  Future<void> dispose() async {
+    await _recognizer?.close();
+    await _faceDetector?.close();
+    _recognizer = null;
+    _faceDetector = null;
+  }
 
   Future<DocumentCheckResult> checkDocument({
     required String imagePath,
@@ -41,13 +74,11 @@ class DocumentVerificationService {
     }
     try {
       final input = InputImage.fromFilePath(imagePath);
-      final rec = TextRecognizer(script: TextRecognitionScript.latin);
-      final result = await rec.processImage(input);
-      await rec.close();
+      final result = await _getRecognizer().processImage(input);
 
       final raw = result.text;
       final sim = _bestNameSimilarity(raw, expectedName);
-      final matched = sim >= 0.65;
+      final matched = sim >= _matchThreshold;
 
       return DocumentCheckResult(
         recognizedText: raw,
@@ -74,14 +105,7 @@ class DocumentVerificationService {
     if (kIsWeb) return 1;
     try {
       final input = InputImage.fromFilePath(imagePath);
-      final detector = FaceDetector(
-        options: FaceDetectorOptions(
-          performanceMode: FaceDetectorMode.accurate,
-          enableLandmarks: false,
-        ),
-      );
-      final faces = await detector.processImage(input);
-      await detector.close();
+      final faces = await _getFaceDetector().processImage(input);
       return faces.length;
     } catch (e) {
       AppLogger.w(_tag, 'face detect failed: $e');
@@ -100,12 +124,9 @@ class DocumentVerificationService {
       final s = _ratio(w, cleanExpected);
       if (s > best) best = s;
     }
-    final twoGrams = <String>[];
     for (var i = 0; i < tokens.length - 1; i++) {
-      twoGrams.add('${tokens[i]} ${tokens[i + 1]}');
-    }
-    for (final p in twoGrams) {
-      final s = _ratio(p, cleanExpected);
+      final pair = '${tokens[i]} ${tokens[i + 1]}';
+      final s = _ratio(pair, cleanExpected);
       if (s > best) best = s;
     }
     return best;
@@ -132,18 +153,23 @@ class DocumentVerificationService {
   int _levenshtein(String a, String b) {
     final m = a.length;
     final n = b.length;
-    final dp = List.generate(m + 1, (_) => List<int>.filled(n + 1, 0));
-    for (var i = 0; i <= m; i++) dp[i][0] = i;
-    for (var j = 0; j <= n; j++) dp[0][j] = j;
+    if (m == 0) return n;
+    if (n == 0) return m;
+    var prev = List<int>.generate(n + 1, (i) => i);
+    var curr = List<int>.filled(n + 1, 0);
     for (var i = 1; i <= m; i++) {
+      curr[0] = i;
       for (var j = 1; j <= n; j++) {
         final cost = a[i - 1] == b[j - 1] ? 0 : 1;
-        final del = dp[i - 1][j] + 1;
-        final ins = dp[i][j - 1] + 1;
-        final sub = dp[i - 1][j - 1] + cost;
-        dp[i][j] = del < ins ? (del < sub ? del : sub) : (ins < sub ? ins : sub);
+        final del = prev[j] + 1;
+        final ins = curr[j - 1] + 1;
+        final sub = prev[j - 1] + cost;
+        curr[j] = del < ins ? (del < sub ? del : sub) : (ins < sub ? ins : sub);
       }
+      final tmp = prev;
+      prev = curr;
+      curr = tmp;
     }
-    return dp[m][n];
+    return prev[n];
   }
 }
