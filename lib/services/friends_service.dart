@@ -1,9 +1,9 @@
-
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dating_app/models/friend_request_model.dart';
 import 'package:dating_app/models/user_model.dart';
+import 'package:dating_app/services/firestore_service.dart';
 import 'package:dating_app/utils/app_logger.dart';
 
 class FriendsService {
@@ -37,7 +37,8 @@ class FriendsService {
         final s = FriendRequestStatusX.fromRaw(
             (reverse.data() ?? const {})['status'] as String?);
         if (s == FriendRequestStatus.pending) {
-          throw StateError('У вас уже есть входящая заявка от этого пользователя');
+          throw StateError(
+              'У вас уже есть входящая заявка от этого пользователя');
         }
         if (s == FriendRequestStatus.accepted) {
           throw StateError('Вы уже друзья');
@@ -128,6 +129,17 @@ class FriendsService {
         },
       });
     });
+
+    try {
+      await FirestoreService().getOrCreateOneOnOneChat(
+        myUid: myUid,
+        otherUid: fromUid,
+      );
+    } catch (e, st) {
+      AppLogger.e(_tag, 'acceptRequest chat creation failed',
+          error: e, stackTrace: st);
+      rethrow;
+    }
   }
 
   Future<void> declineRequest({
@@ -146,10 +158,16 @@ class FriendsService {
     required String otherUid,
   }) async {
     final batch = _db.batch();
-    batch.delete(
-        _db.collection(_users).doc(myUid).collection(_friendsSub).doc(otherUid));
-    batch.delete(
-        _db.collection(_users).doc(otherUid).collection(_friendsSub).doc(myUid));
+    batch.delete(_db
+        .collection(_users)
+        .doc(myUid)
+        .collection(_friendsSub)
+        .doc(otherUid));
+    batch.delete(_db
+        .collection(_users)
+        .doc(otherUid)
+        .collection(_friendsSub)
+        .doc(myUid));
     final a = FriendRequest.idFor(fromUid: myUid, toUid: otherUid);
     final b = FriendRequest.idFor(fromUid: otherUid, toUid: myUid);
     batch.set(
@@ -205,7 +223,8 @@ class FriendsService {
     if (uids.isEmpty) return const [];
     final List<UserModel> result = [];
     for (var i = 0; i < uids.length; i += 30) {
-      final chunk = uids.sublist(i, i + 30 > uids.length ? uids.length : i + 30);
+      final chunk =
+          uids.sublist(i, i + 30 > uids.length ? uids.length : i + 30);
       final snap = await _db
           .collection(_users)
           .where(FieldPath.documentId, whereIn: chunk)
@@ -302,8 +321,16 @@ class FriendsService {
           .doc(otherUid)
           .snapshots()
           .listen((_) => recompute()),
-      _db.collection(_requests).doc(outId).snapshots().listen((_) => recompute()),
-      _db.collection(_requests).doc(inId).snapshots().listen((_) => recompute()),
+      _db
+          .collection(_requests)
+          .doc(outId)
+          .snapshots()
+          .listen((_) => recompute()),
+      _db
+          .collection(_requests)
+          .doc(inId)
+          .snapshots()
+          .listen((_) => recompute()),
     ];
 
     controller.onCancel = () async {

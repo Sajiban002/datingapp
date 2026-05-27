@@ -63,7 +63,7 @@ class _UserInfoPageState extends State<UserInfoPage> {
     });
   }
 
-  // ---------- Friendship actions ----------
+  
 
   Future<void> _addFriend() async {
     setState(() => _busy = true);
@@ -169,7 +169,7 @@ class _UserInfoPageState extends State<UserInfoPage> {
     }
   }
 
-  // ---------- Moderation actions ----------
+  
 
   Future<void> _blockUser() async {
     if (_myUid.isEmpty) return;
@@ -315,7 +315,7 @@ class _UserInfoPageState extends State<UserInfoPage> {
     );
   }
 
-  // ---------- Build ----------
+  
 
   @override
   Widget build(BuildContext context) {
@@ -430,10 +430,6 @@ class _UserInfoPageState extends State<UserInfoPage> {
     }
   }
 }
-
-// ============================================================
-// Header
-// ============================================================
 
 class _ProfileHeader extends StatelessWidget {
   const _ProfileHeader({required this.user});
@@ -621,10 +617,6 @@ class _RoundIcon extends StatelessWidget {
   }
 }
 
-// ============================================================
-// Tab bar
-// ============================================================
-
 class _ProfileTabBar extends StatelessWidget implements PreferredSizeWidget {
   const _ProfileTabBar();
 
@@ -652,10 +644,6 @@ class _ProfileTabBar extends StatelessWidget implements PreferredSizeWidget {
     );
   }
 }
-
-// ============================================================
-// Tabs
-// ============================================================
 
 class _AboutTab extends StatelessWidget {
   const _AboutTab({required this.user});
@@ -993,10 +981,6 @@ class _EmptyTab extends StatelessWidget {
   }
 }
 
-// ============================================================
-// Section cards
-// ============================================================
-
 class _SectionCard extends StatelessWidget {
   const _SectionCard({
     required this.title,
@@ -1100,10 +1084,6 @@ class _VerificationCard extends StatelessWidget {
     );
   }
 }
-
-// ============================================================
-// Buttons
-// ============================================================
 
 class _PrimaryButton extends StatelessWidget {
   const _PrimaryButton({

@@ -422,7 +422,7 @@ class _RoomChatPageState extends State<RoomChatPage> {
           ),
           onPressed: () => _openThemePicker(theme),
         ),
-        // Close/reopen — visible only to the creator
+        
         if (room != null && room.createdBy == widget.me.uid)
           IconButton(
             tooltip: room.isClosed ? 'Открыть комнату' : 'Закрыть комнату',
@@ -1218,7 +1218,6 @@ class _ThemePickerSheet extends StatelessWidget {
     );
   }
 }
-
 
 class _ThemeTile extends StatelessWidget {
   const _ThemeTile({

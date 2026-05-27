@@ -12,6 +12,7 @@ import 'package:dating_app/services/username_service.dart';
 import 'package:dating_app/theme/app_colors.dart';
 import 'package:dating_app/theme/theme_controller.dart';
 import 'package:dating_app/widgets/image_cropper_page.dart';
+import 'package:dating_app/widgets/privacy_settings_section.dart';
 import 'package:dating_app/widgets/sun_moon_toggle.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -697,6 +698,8 @@ class _MyProfilePageState extends State<MyProfilePage> {
         const SizedBox(height: 12),
         _buildVerificationSection(user),
         const SizedBox(height: 12),
+        const PrivacySettingsSection(),
+        const SizedBox(height: 12),
         _buildBlockedCard(),
         const SizedBox(height: 12),
         _buildThemeToggleCard(),
@@ -841,7 +844,7 @@ class _MyProfilePageState extends State<MyProfilePage> {
       return _buildVerificationStatusCard(status);
     }
 
-    // notSubmitted или rejected — показываем 2 кнопки выбора
+    
     return StreamBuilder<bool>(
       stream: _mlEnabledStream(),
       initialData: true,
@@ -903,7 +906,7 @@ class _MyProfilePageState extends State<MyProfilePage> {
     const green = Color(0xFF22C55E);
 
     if (!mlEnabled) {
-      // ML выключен админом — показываем замок
+      
       return Container(
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
@@ -1635,11 +1638,4 @@ class _ProfileTabBar extends StatelessWidget implements PreferredSizeWidget {
         labelStyle:
             const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
         tabs: const [
-          Tab(text: 'О себе'),
-          Tab(text: 'Фотоальбом'),
-          Tab(text: 'Музыка'),
-        ],
-      ),
-    );
-  }
-}
+        

@@ -1,4 +1,3 @@
-
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dating_app/pages/admin/admin_user_reports_page.dart';
 import 'package:dating_app/services/moderation_service.dart';
@@ -15,6 +14,21 @@ class AdminReportsPanel extends StatefulWidget {
 class _AdminReportsPanelState extends State<AdminReportsPanel> {
   final _moderation = ModerationService();
   String _selectedFilter = 'pending';
+  late Stream<QuerySnapshot<Map<String, dynamic>>> _reportsStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _reportsStream = _moderation.watchReports(status: _selectedFilter);
+  }
+
+  void _setFilter(String value) {
+    if (_selectedFilter == value) return;
+    setState(() {
+      _selectedFilter = value;
+      _reportsStream = _moderation.watchReports(status: value);
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -55,7 +69,7 @@ class _AdminReportsPanelState extends State<AdminReportsPanel> {
     final scheme = Theme.of(context).colorScheme;
     final dividerColor = Theme.of(context).dividerColor;
     return GestureDetector(
-      onTap: () => setState(() => _selectedFilter = value),
+      onTap: () => _setFilter(value),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 150),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
@@ -80,10 +94,10 @@ class _AdminReportsPanelState extends State<AdminReportsPanel> {
 
   Widget _buildList() {
     return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-      stream: _moderation.watchReports(status: _selectedFilter),
+      stream: _reportsStream,
       builder: (context, snap) {
         if (snap.hasError) {
-          // ignore: avoid_print
+          
           print('[AdminReportsPanel] stream error: ${snap.error}');
           return Center(
             child: Padding(
@@ -219,8 +233,7 @@ class _ReportCardWithBoth extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             Container(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               decoration: BoxDecoration(
                 color: AppColors.brandSoft,
                 borderRadius: BorderRadius.circular(8),
@@ -335,8 +348,7 @@ class _MiniUser extends StatelessWidget {
           onTap: onTap,
           borderRadius: BorderRadius.circular(10),
           child: Container(
-            padding:
-                const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
             decoration: BoxDecoration(
               color: color.withOpacity(0.05),
               borderRadius: BorderRadius.circular(10),

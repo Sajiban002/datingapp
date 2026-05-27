@@ -63,7 +63,7 @@ class _RoomsListPageState extends State<RoomsListPage> {
   Future<void> _openRoom(RoomModel room) async {
     if (_me == null) return;
 
-    // Closed room — only current participants may enter
+    
     if (room.isClosed && !room.participants.contains(_me!.uid)) {
       _showInfo('Эта комната закрыта. Новых участников не принимают.');
       return;
@@ -296,13 +296,13 @@ class _RoomsListPageState extends State<RoomsListPage> {
         }
         var rooms = snap.data ?? [];
 
-        // Hide closed rooms from users who are not a participant
+        
         rooms = rooms.where((r) {
           if (!r.isClosed) return true;
           return myUid != null && r.participants.contains(myUid);
         }).toList();
 
-        // Apply search filter
+        
         if (_searchQuery.isNotEmpty) {
           rooms = rooms
               .where((r) =>
@@ -437,7 +437,7 @@ class _RoomTileState extends State<_RoomTile> {
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Category emoji icon
+              
               Container(
                 width: 48,
                 height: 48,
@@ -454,7 +454,7 @@ class _RoomTileState extends State<_RoomTile> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // Title + badges
+                    
                     Row(
                       children: [
                         Flexible(
@@ -521,7 +521,7 @@ class _RoomTileState extends State<_RoomTile> {
                   ],
                 ),
               ),
-              // Right column: occupancy + indicator
+              
               Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
@@ -682,7 +682,7 @@ class _RoomPreviewOverlay extends StatelessWidget {
           ),
         ),
 
-        // Preview card scaled snapshot
+        
         Positioned(
           left: originRect.left,
           top: tileTop,
@@ -761,7 +761,7 @@ class _RoomPreviewOverlay extends StatelessWidget {
           ),
         ),
 
-        // Floating menu
+        
         Positioned(
           left: menuLeft,
           top: menuTop,

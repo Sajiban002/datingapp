@@ -131,7 +131,7 @@ class ProfileCard extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        // Name + age + gender + verification — one clean row
+        
         Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
@@ -170,7 +170,7 @@ class ProfileCard extends StatelessWidget {
             ],
           ],
         ),
-        // City — subtle, compact
+        
         if (user.city != null && user.city!.isNotEmpty) ...[
           const SizedBox(height: 5),
           Row(children: [
@@ -189,7 +189,7 @@ class ProfileCard extends StatelessWidget {
             ),
           ]),
         ],
-        // About — single line, subtle
+        
         if (user.about != null && user.about!.isNotEmpty) ...[
           const SizedBox(height: 7),
           Text(

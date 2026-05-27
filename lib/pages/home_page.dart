@@ -30,7 +30,6 @@ extension GenderFilterX on GenderFilter {
   }
 }
 
-// ─── Brand colour ─────────────────────────────────────────────────────────────
 const _kPrimary = Color(0xFFFF5A5F);
 
 class HomePage extends StatefulWidget {
@@ -60,7 +59,7 @@ class _HomePageState extends State<HomePage>
 
   int _swiperGeneration = 0;
 
-  // For swipe direction visual cue
+  
   double _dragDx = 0;
 
   @override
@@ -367,7 +366,7 @@ class _HomePageState extends State<HomePage>
                   ]),
                 ),
                 const SizedBox(height: 4),
-                // Verified toggle
+                
                 ListTile(
                   leading: Icon(
                     _verifiedOnly
@@ -423,7 +422,7 @@ class _HomePageState extends State<HomePage>
     );
   }
 
-  // ── Build ──────────────────────────────────────────────────────────────────
+  
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -433,19 +432,19 @@ class _HomePageState extends State<HomePage>
       body: SafeArea(
         child: Column(
           children: [
-            // ── Top bar ────────────────────────────────────────────────
+            
             _buildTopBar(),
 
-            // ── Mode pill switcher ─────────────────────────────────────
+            
             _buildModePill(),
 
-            // ── Radius row (only nearby) ───────────────────────────────
+            
             if (_mode == HomeMode.nearby) _buildRadiusRow(),
 
-            // ── Cards ─────────────────────────────────────────────────
+            
             Expanded(child: _buildBody()),
 
-            // ── Action buttons ─────────────────────────────────────────
+            
             if (_users.isNotEmpty && !_isLoading) _buildButtons(),
           ],
         ),
@@ -453,13 +452,13 @@ class _HomePageState extends State<HomePage>
     );
   }
 
-  // ── Top bar ────────────────────────────────────────────────────────────────
+  
   Widget _buildTopBar() {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
       child: Row(
         children: [
-          // Dark/light toggle
+          
           ListenableBuilder(
             listenable: themeController,
             builder: (_, __) => SunMoonToggle(
@@ -468,7 +467,7 @@ class _HomePageState extends State<HomePage>
             ),
           ),
 
-          // Logo (centered)
+          
           const Expanded(
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
@@ -489,7 +488,7 @@ class _HomePageState extends State<HomePage>
             ),
           ),
 
-          // Filter button — opens unified bottom sheet
+          
           _FilterIconButton(
             active: _verifiedOnly ||
                 _gender != GenderFilter.all,
@@ -500,7 +499,7 @@ class _HomePageState extends State<HomePage>
     );
   }
 
-  // ── Thin pill mode switcher ────────────────────────────────────────────────
+  
   Widget _buildModePill() {
     final scheme = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -543,7 +542,7 @@ class _HomePageState extends State<HomePage>
     );
   }
 
-  // ── Radius row ─────────────────────────────────────────────────────────────
+  
   Widget _buildRadiusRow() {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
@@ -600,7 +599,7 @@ class _HomePageState extends State<HomePage>
     );
   }
 
-  // ── Body ───────────────────────────────────────────────────────────────────
+  
   Widget _buildBody() {
     if (_isLoading) {
       return const Center(
@@ -636,7 +635,7 @@ class _HomePageState extends State<HomePage>
       return _buildEmpty();
     }
 
-    // ── Swiper ───────────────────────────────────────────────────────
+    
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12),
       child: AppinioSwiper(
@@ -797,14 +796,14 @@ class _HomePageState extends State<HomePage>
     );
   }
 
-  // ── Action buttons ─────────────────────────────────────────────────────────
+  
   Widget _buildButtons() {
     return Padding(
       padding: const EdgeInsets.fromLTRB(0, 10, 0, 20),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          // Nope / Pass
+          
           _ActionButton(
             icon: Icons.close_rounded,
             color: const Color(0xFF747D8C),
@@ -813,7 +812,7 @@ class _HomePageState extends State<HomePage>
             onTap: _swiperController.swipeLeft,
           ),
           const SizedBox(width: 20),
-          // Like / Heart
+          
           _ActionButton(
             icon: Icons.favorite_rounded,
             color: _kPrimary,
@@ -828,7 +827,6 @@ class _HomePageState extends State<HomePage>
   }
 }
 
-// ─── Pill tab ──────────────────────────────────────────────────────────────
 class _PillTab extends StatelessWidget {
   const _PillTab({
     required this.label,
@@ -901,7 +899,6 @@ class _PillTab extends StatelessWidget {
   }
 }
 
-// ─── Filter icon button ────────────────────────────────────────────────────
 class _FilterIconButton extends StatelessWidget {
   const _FilterIconButton({required this.active, required this.onTap});
   final bool active;
@@ -953,7 +950,6 @@ class _FilterIconButton extends StatelessWidget {
   }
 }
 
-// ─── Action button ─────────────────────────────────────────────────────────
 class _ActionButton extends StatelessWidget {
   const _ActionButton({
     required this.icon,
@@ -998,7 +994,6 @@ class _ActionButton extends StatelessWidget {
   }
 }
 
-// ─── Distance badge ────────────────────────────────────────────────────────
 class _DistanceBadge extends StatelessWidget {
   const _DistanceBadge({
     required this.distanceKm,

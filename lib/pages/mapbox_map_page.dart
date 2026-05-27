@@ -1,10 +1,4 @@
-// ─────────────────────────────────────────────────────────────────────────────
-//  Mapbox Map Page — modern redesign
-//  ─ Cleaner palette (less pink/grey), softer surfaces
-//  ─ Animated profile sheet with blurred backdrop, photo hero & rich content
-//  ─ Activity toasts: multiple types (like / view / match) with pop-in anim
-//  ─ Slimmer top bar, custom slider, refined self & user pins
-// ─────────────────────────────────────────────────────────────────────────────
+
 
 import 'dart:async';
 import 'dart:math' as math;
@@ -19,17 +13,16 @@ import 'package:dating_app/services/location_service.dart';
 import 'package:dating_app/theme/theme_controller.dart';
 import 'package:dating_app/widgets/gender_icon.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-// ── Accent palette (used sparingly) ─────────────────────────────────────────
-const _kAccent = Color(0xFFFF4D6D);      // primary action
-const _kAccentSoft = Color(0xFFFF7A8E);  // soft variant for gradients
-const _kBlue = Color(0xFF3D7EFF);        // chat / secondary action
-const _kGreen = Color(0xFF22C58B);       // online / success
-const _kAmber = Color(0xFFFFB020);       // profile view notif
+const _kAccent = Color(0xFFFF4D6D);      
+const _kAccentSoft = Color(0xFFFF7A8E);  
+const _kBlue = Color(0xFF3D7EFF);        
+const _kGreen = Color(0xFF22C58B);       
+const _kAmber = Color(0xFFFFB020);       
 
-// ── Activity toast types ────────────────────────────────────────────────────
 enum _ToastType { like, view, match }
 
 class _ToastData {
@@ -68,20 +61,26 @@ class _ToastData {
   }
 }
 
-// ─────────────────────────────────────────────────────────────────────────────
 class MapboxMapPage extends StatefulWidget {
-  const MapboxMapPage({super.key});
+  const MapboxMapPage({super.key, this.activeNotifier});
+
+  
+  
+  
+  
+  
+  final ValueListenable<bool>? activeNotifier;
 
   @override
   State<MapboxMapPage> createState() => _MapboxMapPageState();
 }
 
 class _MapboxMapPageState extends State<MapboxMapPage>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   final FirestoreService _firestoreService = FirestoreService();
   final LocationService _locationService = LocationService();
 
-  // ── Core state ────────────────────────────────────────────────────────────
+  
   UserModel? _me;
   bool _loading = true;
   String? _errorMessage;
@@ -93,19 +92,28 @@ class _MapboxMapPageState extends State<MapboxMapPage>
   double _radiusKm = 5.0;
   double _zoom = 13;
 
-  // ── Live streams ──────────────────────────────────────────────────────────
+  
+  
+  
+  
+  
+  Timer? _heartbeatTimer;
+  static const Duration _heartbeatInterval = Duration(seconds: 30);
+  static const Duration _activeThreshold = Duration(minutes: 2);
+
+  
   StreamSubscription<UserModel>? _userSub;
   StreamSubscription<List<LikeRequestModel>>? _likesSub;
   final Set<String> _seenLikeIds = {};
   bool _likesInitialized = false;
 
-  // ── Profile overlay ───────────────────────────────────────────────────────
+  
   UserModel? _selectedUser;
   double? _selectedDistKm;
   late final AnimationController _sheetCtrl;
   late final AnimationController _backdropCtrl;
 
-  // ── Toast queue (one at a time, latest first) ─────────────────────────────
+  
   final List<_ToastData> _toastQueue = [];
   _ToastData? _toast;
   late final AnimationController _toastCtrl;
@@ -114,7 +122,9 @@ class _MapboxMapPageState extends State<MapboxMapPage>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     themeController.addListener(_refresh);
+    widget.activeNotifier?.addListener(_onActiveChanged);
 
     _sheetCtrl = AnimationController(
         vsync: this, duration: const Duration(milliseconds: 420));
@@ -126,9 +136,23 @@ class _MapboxMapPageState extends State<MapboxMapPage>
     _bootstrap();
   }
 
+  bool get _isMapTabActive => widget.activeNotifier?.value ?? true;
+
+  void _onActiveChanged() {
+    if (!mounted) return;
+    if (_isMapTabActive && _showOnMap) {
+      _startHeartbeat();
+    } else {
+      _stopHeartbeat(markInactive: true);
+    }
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     themeController.removeListener(_refresh);
+    widget.activeNotifier?.removeListener(_onActiveChanged);
+    _stopHeartbeat(markInactive: true);
     _sheetCtrl.dispose();
     _backdropCtrl.dispose();
     _toastCtrl.dispose();
@@ -137,11 +161,63 @@ class _MapboxMapPageState extends State<MapboxMapPage>
     super.dispose();
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    
+    
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.hidden) {
+      _stopHeartbeat(markInactive: true);
+    } else if (state == AppLifecycleState.resumed &&
+        _showOnMap &&
+        _isMapTabActive) {
+      _startHeartbeat();
+    }
+  }
+
+  
+  void _startHeartbeat() {
+    _heartbeatTimer?.cancel();
+    _pulseHeartbeat(); 
+    _heartbeatTimer = Timer.periodic(_heartbeatInterval, (_) => _pulseHeartbeat());
+  }
+
+  Future<void> _pulseHeartbeat() async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return;
+    try {
+      await FirebaseFirestore.instance.collection('users').doc(uid).set(
+        {'mapLastActiveAt': FieldValue.serverTimestamp()},
+        SetOptions(merge: true),
+      );
+    } catch (_) {
+      
+    }
+  }
+
+  void _stopHeartbeat({bool markInactive = false}) {
+    _heartbeatTimer?.cancel();
+    _heartbeatTimer = null;
+    if (markInactive) {
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (uid != null) {
+        
+        
+        FirebaseFirestore.instance.collection('users').doc(uid).set(
+          {'mapLastActiveAt': null},
+          SetOptions(merge: true),
+        ).catchError((_) {});
+      }
+    }
+  }
+
   void _refresh() {
     if (mounted) setState(() {});
   }
 
-  // ── Bootstrap ─────────────────────────────────────────────────────────────
+  
   Future<void> _bootstrap() async {
     try {
       final uid = FirebaseAuth.instance.currentUser?.uid;
@@ -160,7 +236,7 @@ class _MapboxMapPageState extends State<MapboxMapPage>
         _myLng = stored.longitude;
       }
 
-      // Live verification status — unlock map when approved without restart
+      
       _userSub = _firestoreService.getUserProfileStream(uid).listen(
         (updatedMe) {
           if (!mounted) return;
@@ -176,7 +252,7 @@ class _MapboxMapPageState extends State<MapboxMapPage>
         onError: (_) {},
       );
 
-      // Real Firestore-driven like notifications
+      
       _likesSub = _firestoreService.getIncomingLikeRequestsStream(uid).listen(
         (requests) {
           final newIds = requests.map((r) => r.id).toSet();
@@ -202,14 +278,15 @@ class _MapboxMapPageState extends State<MapboxMapPage>
         onError: (_) {},
       );
 
-      // TODO: when profile-view tracking is added on the backend,
-      // subscribe here and call _enqueueToast(_ToastType.view, ...)
+      
+      
     } catch (e) {
       _errorMessage = e.toString();
     }
     if (!mounted) return;
     setState(() => _loading = false);
     if (_showOnMap && _errorMessage == null) {
+      if (_isMapTabActive) _startHeartbeat();
       await _refreshLocation();
       await _reloadVisible();
     }
@@ -217,7 +294,7 @@ class _MapboxMapPageState extends State<MapboxMapPage>
 
   bool get _isVerified => _me?.hasVerificationBadge == true;
 
-  // ── Toast pipeline ────────────────────────────────────────────────────────
+  
   void _enqueueToast(_ToastData data) {
     _toastQueue.add(data);
     if (!_toastBusy) _drainToastQueue();
@@ -240,7 +317,7 @@ class _MapboxMapPageState extends State<MapboxMapPage>
     _toastBusy = false;
   }
 
-  // ── Profile overlay ───────────────────────────────────────────────────────
+  
   Future<void> _openProfile(UserModel user, double distKm) async {
     HapticFeedback.selectionClick();
     setState(() {
@@ -257,7 +334,7 @@ class _MapboxMapPageState extends State<MapboxMapPage>
     if (mounted) setState(() => _selectedUser = null);
   }
 
-  // ── Map helpers ───────────────────────────────────────────────────────────
+  
   Future<void> _agreeAndEnable() async {
     final ok = await showDialog<bool>(
       context: context,
@@ -303,9 +380,11 @@ class _MapboxMapPageState extends State<MapboxMapPage>
         'showOnMap': true,
         'location': GeoPoint(loc.latitude, loc.longitude),
         'city': loc.city,
+        'mapLastActiveAt': FieldValue.serverTimestamp(),
       }, SetOptions(merge: true));
       if (!mounted) return;
       setState(() => _showOnMap = true);
+      if (_isMapTabActive) _startHeartbeat();
       await _reloadVisible();
     } catch (e) {
       if (!mounted) return;
@@ -319,11 +398,12 @@ class _MapboxMapPageState extends State<MapboxMapPage>
   Future<void> _stopSharing() async {
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return;
+    _stopHeartbeat(markInactive: true);
     try {
-      await FirebaseFirestore.instance
-          .collection('users')
-          .doc(uid)
-          .set({'showOnMap': false}, SetOptions(merge: true));
+      await FirebaseFirestore.instance.collection('users').doc(uid).set(
+        {'showOnMap': false, 'mapLastActiveAt': null},
+        SetOptions(merge: true),
+      );
     } catch (_) {}
     if (!mounted) return;
     setState(() {
@@ -357,16 +437,33 @@ class _MapboxMapPageState extends State<MapboxMapPage>
       final snap = await FirebaseFirestore.instance
           .collection('users')
           .where('showOnMap', isEqualTo: true)
-          .limit(50)
+          .limit(80)
           .get();
-      final users = snap.docs
-          .map(UserModel.fromFirestore)
-          .where((u) => u.uid != uid && u.location != null)
-          .where((u) =>
-              _distanceKm(_myLat!, _myLng!, u.location!.latitude,
-                  u.location!.longitude) <=
-              _radiusKm)
-          .toList();
+
+      final cutoff = DateTime.now().subtract(_activeThreshold);
+
+      final users = snap.docs.where((doc) {
+        final data = doc.data();
+        
+        final priv = data['privacy'];
+        if (priv is Map && priv['hideFromCards'] == true) return false;
+        
+        final lastActive = data['mapLastActiveAt'];
+        if (lastActive is! Timestamp) return false;
+        if (lastActive.toDate().isBefore(cutoff)) return false;
+        return true;
+      }).map(UserModel.fromFirestore).where((u) {
+        if (u.uid == uid) return false;
+        if (u.location == null) return false;
+        final dist = _distanceKm(
+          _myLat!,
+          _myLng!,
+          u.location!.latitude,
+          u.location!.longitude,
+        );
+        return dist <= _radiusKm;
+      }).toList();
+
       if (!mounted) return;
       setState(() => _visibleUsers = users);
     } catch (_) {}
@@ -415,7 +512,7 @@ class _MapboxMapPageState extends State<MapboxMapPage>
     return Offset(screenW / 2 + dx, screenH / 2 + dy);
   }
 
-  // ── Build ─────────────────────────────────────────────────────────────────
+  
   @override
   Widget build(BuildContext context) {
     if (_loading) {
@@ -541,7 +638,7 @@ class _MapboxMapPageState extends State<MapboxMapPage>
 
     return Stack(
       children: [
-        // ── Map + pins ──────────────────────────────────────────────────
+        
         Positioned.fill(
           child: LayoutBuilder(builder: (context, constraints) {
             final w = constraints.maxWidth;
@@ -596,7 +693,7 @@ class _MapboxMapPageState extends State<MapboxMapPage>
           }),
         ),
 
-        // ── Blurred backdrop (tap to dismiss) ───────────────────────────
+        
         if (_selectedUser != null)
           AnimatedBuilder(
             animation: _backdropCtrl,
@@ -614,7 +711,7 @@ class _MapboxMapPageState extends State<MapboxMapPage>
             },
           ),
 
-        // ── Profile sheet ───────────────────────────────────────────────
+        
         if (_selectedUser != null)
           Positioned(
             left: 0,
@@ -657,7 +754,7 @@ class _MapboxMapPageState extends State<MapboxMapPage>
             ),
           ),
 
-        // ── Top bar ─────────────────────────────────────────────────────
+        
         Positioned(
           top: 0,
           left: 0,
@@ -727,7 +824,7 @@ class _MapboxMapPageState extends State<MapboxMapPage>
           ),
         ),
 
-        // ── Toast (anchored under top bar) ──────────────────────────────
+        
         if (_toast != null)
           Positioned(
             top: topCardBottom + 8,
@@ -736,7 +833,7 @@ class _MapboxMapPageState extends State<MapboxMapPage>
             child: _ActivityToast(data: _toast!, controller: _toastCtrl),
           ),
 
-        // ── My-location FAB ─────────────────────────────────────────────
+        
         if (_selectedUser == null)
           Positioned(
             right: 14,
@@ -748,7 +845,7 @@ class _MapboxMapPageState extends State<MapboxMapPage>
             ),
           ),
 
-        // ── Radius slider card ──────────────────────────────────────────
+        
         if (_selectedUser == null)
           Positioned(
             left: 14,
@@ -850,7 +947,6 @@ class _MapboxMapPageState extends State<MapboxMapPage>
   }
 }
 
-// ─── Mapbox static image ─────────────────────────────────────────────────────
 class _MapboxImage extends StatelessWidget {
   const _MapboxImage({
     required this.lat,
@@ -908,7 +1004,7 @@ class _MapboxImage extends StatelessWidget {
             ),
           ),
         ),
-        // Soft top/bottom vignette so UI surfaces float nicely above the map
+        
         Positioned.fill(
           child: IgnorePointer(
             child: DecoratedBox(
@@ -932,7 +1028,6 @@ class _MapboxImage extends StatelessWidget {
   }
 }
 
-// ─── Self-pin (your avatar with soft pulse) ──────────────────────────────────
 class _SelfPin extends StatefulWidget {
   const _SelfPin({this.me});
   final UserModel? me;
@@ -972,7 +1067,7 @@ class _SelfPinState extends State<_SelfPin>
       child: Stack(
         alignment: Alignment.center,
         children: [
-          // Expanding rings
+          
           AnimatedBuilder(
             animation: _ctrl,
             builder: (_, __) {
@@ -983,7 +1078,7 @@ class _SelfPinState extends State<_SelfPin>
               ]);
             },
           ),
-          // Avatar
+          
           Container(
             width: 58,
             height: 58,
@@ -1040,7 +1135,6 @@ class _SelfPinState extends State<_SelfPin>
       );
 }
 
-// ─── Other user pin ──────────────────────────────────────────────────────────
 class _UserMapPin extends StatefulWidget {
   const _UserMapPin({
     required this.user,
@@ -1107,7 +1201,7 @@ class _UserMapPinState extends State<_UserMapPin>
             clipBehavior: Clip.none,
             alignment: Alignment.topCenter,
             children: [
-              // Expanding pulse ring
+              
               AnimatedBuilder(
                 animation: _ctrl,
                 builder: (_, __) {
@@ -1127,7 +1221,7 @@ class _UserMapPinState extends State<_UserMapPin>
                   );
                 },
               ),
-              // Avatar
+              
               Container(
                 width: 50,
                 height: 50,
@@ -1153,7 +1247,7 @@ class _UserMapPinState extends State<_UserMapPin>
                       : _buildInitial(initial),
                 ),
               ),
-              // Online dot
+              
               if (widget.user.isOnline)
                 Positioned(
                   top: 2,
@@ -1168,7 +1262,7 @@ class _UserMapPinState extends State<_UserMapPin>
                     ),
                   ),
                 ),
-              // Distance pill
+              
               Positioned(
                 bottom: 0,
                 left: 0,
@@ -1210,7 +1304,6 @@ class _UserMapPinState extends State<_UserMapPin>
       );
 }
 
-// ─── Profile sheet (modern, photo-led card) ──────────────────────────────────
 class _MapProfileSheet extends StatelessWidget {
   const _MapProfileSheet({
     required this.user,
@@ -1250,7 +1343,7 @@ class _MapProfileSheet extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // Drag handle
+          
           Padding(
             padding: const EdgeInsets.only(top: 8, bottom: 4),
             child: Container(
@@ -1262,7 +1355,7 @@ class _MapProfileSheet extends StatelessWidget {
               ),
             ),
           ),
-          // Photo hero
+          
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
             child: ClipRRect(
@@ -1278,7 +1371,7 @@ class _MapProfileSheet extends StatelessWidget {
                               _defaultPhoto(scheme))
                       : _defaultPhoto(scheme),
                 ),
-                // Bottom gradient
+                
                 Positioned.fill(
                   child: IgnorePointer(
                     child: DecoratedBox(
@@ -1296,7 +1389,7 @@ class _MapProfileSheet extends StatelessWidget {
                     ),
                   ),
                 ),
-                // Name + badges
+                
                 Positioned(
                   left: 16,
                   right: 16,
@@ -1337,7 +1430,7 @@ class _MapProfileSheet extends StatelessWidget {
                         ]),
                       ]),
                 ),
-                // Close button
+                
                 Positioned(
                   top: 10,
                   right: 10,
@@ -1358,7 +1451,7 @@ class _MapProfileSheet extends StatelessWidget {
             ),
           ),
 
-          // Info
+          
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
             child: Column(
@@ -1437,7 +1530,6 @@ class _MapProfileSheet extends StatelessWidget {
       );
 }
 
-// ─── Sheet button ────────────────────────────────────────────────────────────
 class _SheetButton extends StatelessWidget {
   const _SheetButton({
     required this.icon,
@@ -1496,7 +1588,6 @@ class _SheetButton extends StatelessWidget {
   }
 }
 
-// ─── Activity toast — modern card with accent rail + avatar pop-in ───────────
 class _ActivityToast extends StatelessWidget {
   const _ActivityToast({required this.data, required this.controller});
   final _ToastData data;
@@ -1545,7 +1636,7 @@ class _ActivityToast extends StatelessWidget {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Accent rail
+            
             Container(
               width: 4,
               decoration: BoxDecoration(
@@ -1560,148 +1651,7 @@ class _ActivityToast extends StatelessWidget {
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
                 child: Row(children: [
-                  // Avatar
+                  
                   Stack(
                     alignment: Alignment.bottomRight,
-                    children: [
-                      Container(
-                        width: 42,
-                        height: 42,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: data.accent.withOpacity(0.12),
-                          border: Border.all(
-                              color: data.accent.withOpacity(0.35),
-                              width: 1.5),
-                        ),
-                        child: ClipOval(
-                          child: data.avatarUrl != null
-                              ? Image.network(data.avatarUrl!,
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (_, __, ___) =>
-                                      _fallbackIcon())
-                              : _fallbackIcon(),
-                        ),
-                      ),
-                      // Type chip
-                      Container(
-                        width: 18,
-                        height: 18,
-                        decoration: BoxDecoration(
-                          color: data.accent,
-                          shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white, width: 2),
-                        ),
-                        child: Icon(data.icon,
-                            color: Colors.white, size: 10),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(data.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w800,
-                              color: scheme.onSurface,
-                              height: 1.2,
-                            )),
-                        const SizedBox(height: 1),
-                        Text(data.subtitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              color: scheme.onSurface.withOpacity(0.65),
-                              height: 1.2,
-                            )),
-                      ],
-                    ),
-                  ),
-                  Icon(Icons.chevron_right_rounded,
-                      color: scheme.onSurface.withOpacity(0.35), size: 20),
-                ]),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _fallbackIcon() => Container(
-        color: data.accent.withOpacity(0.12),
-        child: Icon(data.icon, color: data.accent, size: 20),
-      );
-}
-
-// ─── Round icon button (FAB-like) ────────────────────────────────────────────
-class _RoundIconButton extends StatelessWidget {
-  const _RoundIconButton({
-    required this.icon,
-    required this.color,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final Color color;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Material(
-      color: scheme.surface,
-      elevation: 4,
-      shape: const CircleBorder(),
-      shadowColor: Colors.black26,
-      child: InkWell(
-        customBorder: const CircleBorder(),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Icon(icon, color: color, size: 22),
-        ),
-      ),
-    );
-  }
-}
-
-// ─── Glass card (frosted surface) ────────────────────────────────────────────
-class _GlassCard extends StatelessWidget {
-  const _GlassCard({required this.child});
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(18),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-        child: Container(
-          decoration: BoxDecoration(
-            color: scheme.surface.withOpacity(0.86),
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(
-                color: Theme.of(context).dividerColor.withOpacity(0.5)),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withOpacity(0.14),
-                blurRadius: 20,
-                offset: const Offset(0, 6),
-              ),
-            ],
-          ),
-          child: child,
-        ),
-      ),
-    );
-  }
-}
+                    children

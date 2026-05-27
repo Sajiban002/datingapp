@@ -1,17 +1,10 @@
-// ─────────────────────────────────────────────────────────────────────────────
-//  Admin ML Monitor Panel — terminal-style UI
-//  ─ Whole panel rendered as a dark terminal (monospace, traffic-lights, prompt)
-//  ─ Live log stream: one collapsible "block" per ML request
-//  ─ History tab: tail-log of approved users with status/filter chips
-//  ─ Click any user_id line to expand and inspect photos + structured log
-// ─────────────────────────────────────────────────────────────────────────────
+
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
-// ── Terminal palette (VS Code Dark+) ────────────────────────────────────────
 class _Term {
   static const bg = Color(0xFF0D1117);
   static const bgAlt = Color(0xFF161B22);
@@ -42,21 +35,64 @@ class _AdminMlMonitorPanelState extends State<AdminMlMonitorPanel>
   bool _togglingMl = false;
   String? _expandedId;
   late final TabController _tab;
+  late final Stream<DocumentSnapshot<Map<String, dynamic>>> _settingsStream;
 
-  /// 'all' | 'pass' | 'fail' | 'pending'
+  
+  
+  
+  Stream<QuerySnapshot<Map<String, dynamic>>>? _logStream;
+  Stream<QuerySnapshot<Map<String, dynamic>>>? _historyStream;
+
+  
   String _logFilter = 'all';
 
-  /// 'all' | 'today' | 'week'
+  
   String _historyFilter = 'all';
 
   @override
   void initState() {
     super.initState();
     _tab = TabController(length: 2, vsync: this);
+    _tab.addListener(_onTabChanged);
+    _settingsStream =
+        _db.collection('settings').doc('verification').snapshots();
+    _logStream = _buildLogStreamQuery();
+  }
+
+  void _onTabChanged() {
+    if (_tab.indexIsChanging) return;
+    if (!mounted) return;
+    setState(() {
+      if (_tab.index == 0) {
+        _logStream ??= _buildLogStreamQuery();
+      } else {
+        _historyStream ??= _buildHistoryStreamQuery();
+      }
+    });
+  }
+
+  Stream<QuerySnapshot<Map<String, dynamic>>> _buildLogStreamQuery() {
+    return _db
+        .collection('verification_requests')
+        .where('mode', isEqualTo: 'auto')
+        .orderBy('submittedAt', descending: true)
+        .limit(50)
+        .snapshots();
+  }
+
+  Stream<QuerySnapshot<Map<String, dynamic>>> _buildHistoryStreamQuery() {
+    return _db
+        .collection('verification_requests')
+        .where('mode', isEqualTo: 'auto')
+        .where('status', isEqualTo: 'approved')
+        .orderBy('submittedAt', descending: true)
+        .limit(100)
+        .snapshots();
   }
 
   @override
   void dispose() {
+    _tab.removeListener(_onTabChanged);
     _tab.dispose();
     super.dispose();
   }
@@ -82,7 +118,7 @@ class _AdminMlMonitorPanelState extends State<AdminMlMonitorPanel>
     );
   }
 
-  // ── Terminal window chrome ────────────────────────────────────────────────
+  
   Widget _buildTerminalHeader() {
     return Container(
       color: _Term.bgAlt,
@@ -148,10 +184,10 @@ class _AdminMlMonitorPanelState extends State<AdminMlMonitorPanel>
         ),
       );
 
-  // ── ML toggle bar (terminal-style boolean) ────────────────────────────────
+  
   Widget _buildToggleBar() {
     return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-      stream: _db.collection('settings').doc('verification').snapshots(),
+      stream: _settingsStream,
       builder: (context, snap) {
         _mlEnabled = snap.data?.data()?['mlEnabled'] as bool? ?? true;
         return Container(
@@ -171,9 +207,7 @@ class _AdminMlMonitorPanelState extends State<AdminMlMonitorPanel>
                     fontWeight: FontWeight.w700)),
             const Text('mlkit.engine = ',
                 style: TextStyle(
-                    fontFamily: _Term.mono,
-                    fontSize: 12,
-                    color: _Term.text)),
+                    fontFamily: _Term.mono, fontSize: 12, color: _Term.text)),
             Text(_mlEnabled ? 'ON' : 'OFF',
                 style: TextStyle(
                     fontFamily: _Term.mono,
@@ -218,7 +252,7 @@ class _AdminMlMonitorPanelState extends State<AdminMlMonitorPanel>
     }
   }
 
-  // ── Tab strip styled as terminal tabs ─────────────────────────────────────
+  
   Widget _buildTabBar() {
     return Container(
       color: _Term.bgAlt,
@@ -258,9 +292,9 @@ class _AdminMlMonitorPanelState extends State<AdminMlMonitorPanel>
     );
   }
 
-  // ─────────────────────────────────────────────────────────────────────────
-  //  TAB 1 — Live log stream
-  // ─────────────────────────────────────────────────────────────────────────
+  
+  
+  
   Widget _buildLogsTab() {
     return Column(
         children: [_buildLogFilterRow(), Expanded(child: _buildLogStream())]);
@@ -278,9 +312,7 @@ class _AdminMlMonitorPanelState extends State<AdminMlMonitorPanel>
         child: Row(children: [
           const Text('filter: ',
               style: TextStyle(
-                  fontFamily: _Term.mono,
-                  fontSize: 11.5,
-                  color: _Term.muted)),
+                  fontFamily: _Term.mono, fontSize: 11.5, color: _Term.muted)),
           _logChip('all', 'all', _Term.blue),
           const SizedBox(width: 6),
           _logChip('approved', 'pass', _Term.green),
@@ -318,18 +350,13 @@ class _AdminMlMonitorPanelState extends State<AdminMlMonitorPanel>
 
   Widget _buildLogStream() {
     return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-      stream: _db
-          .collection('verification_requests')
-          .where('mode', isEqualTo: 'auto')
-          .orderBy('submittedAt', descending: true)
-          .limit(50)
-          .snapshots(),
+      stream: _logStream ?? _buildLogStreamQuery(),
       builder: (context, snap) {
         if (snap.connectionState == ConnectionState.waiting) {
           return _loadingPlaceholder();
         }
         if (snap.hasError) {
-          return _errorPlaceholder(snap.error.toString());
+          return _errorPlaceholder(_friendlyError(snap.error));
         }
         var docs = snap.data?.docs ?? [];
 
@@ -383,9 +410,7 @@ class _AdminMlMonitorPanelState extends State<AdminMlMonitorPanel>
                 fontWeight: FontWeight.w800)),
         const Text('tail -f mlkit.stream',
             style: TextStyle(
-                fontFamily: _Term.mono,
-                fontSize: 12,
-                color: _Term.text)),
+                fontFamily: _Term.mono, fontSize: 12, color: _Term.text)),
         const SizedBox(width: 8),
         Text('# $count entries',
             style: const TextStyle(
@@ -416,8 +441,7 @@ class _AdminMlMonitorPanelState extends State<AdminMlMonitorPanel>
         ? DateFormat('yyyy-MM-dd').format(submittedAt)
         : '----';
 
-    final shortId =
-        userId.length > 10 ? userId.substring(0, 10) : userId;
+    final shortId = userId.length > 10 ? userId.substring(0, 10) : userId;
 
     final levelColor = _statusColor(status);
     final levelLabel = _statusLabel(status).toUpperCase();
@@ -427,13 +451,12 @@ class _AdminMlMonitorPanelState extends State<AdminMlMonitorPanel>
       decoration: BoxDecoration(
         color: isExpanded ? _Term.bgAlt : Colors.transparent,
         borderRadius: BorderRadius.circular(6),
-        border:
-            Border.all(color: isExpanded ? _Term.border : _Term.borderDim),
+        border: Border.all(color: isExpanded ? _Term.border : _Term.borderDim),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Single-line summary (clickable)
+          
           InkWell(
             onTap: () =>
                 setState(() => _expandedId = isExpanded ? null : doc.id),
@@ -449,8 +472,8 @@ class _AdminMlMonitorPanelState extends State<AdminMlMonitorPanel>
                           color: _Term.dim)),
                   const SizedBox(width: 8),
                   Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 6, vertical: 1),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
                     decoration: BoxDecoration(
                       color: levelColor.withOpacity(0.15),
                       borderRadius: BorderRadius.circular(3),
@@ -488,9 +511,8 @@ class _AdminMlMonitorPanelState extends State<AdminMlMonitorPanel>
                           TextSpan(
                               text: matchedName ? 'true' : 'false',
                               style: TextStyle(
-                                  color: matchedName
-                                      ? _Term.green
-                                      : _Term.red)),
+                                  color:
+                                      matchedName ? _Term.green : _Term.red)),
                           const TextSpan(text: '  '),
                           TextSpan(
                               text: 'face=',
@@ -518,9 +540,7 @@ class _AdminMlMonitorPanelState extends State<AdminMlMonitorPanel>
                               text: passed ? '✓' : '✗',
                               style: TextStyle(
                                   fontWeight: FontWeight.w900,
-                                  color: passed
-                                      ? _Term.green
-                                      : _Term.red)),
+                                  color: passed ? _Term.green : _Term.red)),
                         ],
                       ),
                     ),
@@ -567,12 +587,10 @@ class _AdminMlMonitorPanelState extends State<AdminMlMonitorPanel>
     final faceCount = autoCheck?['faceCount'] as int? ?? 0;
 
     final logs = <_LogEntry>[
-      _LogEntry(time, 'INFO',
-          '[$date] session_start  engine=MLKit  mode=auto'),
+      _LogEntry(time, 'INFO', '[$date] session_start  engine=MLKit  mode=auto'),
       _LogEntry(time, 'INFO', 'user_id=$userId'),
       _LogEntry(time, 'INFO', 'pipeline=TextRecognizer + FaceDetector'),
-      _LogEntry(time, 'INFO',
-          'ocr_text_length=${recognizedText.length} chars'),
+      _LogEntry(time, 'INFO', 'ocr_text_length=${recognizedText.length} chars'),
       if (recognizedText.isNotEmpty)
         _LogEntry(
             time,
@@ -621,8 +639,7 @@ class _AdminMlMonitorPanelState extends State<AdminMlMonitorPanel>
                 if (selfieUrl != null && documentUrl != null)
                   const SizedBox(width: 10),
                 if (documentUrl != null)
-                  Expanded(
-                      child: _photoThumb(documentUrl, '// document.jpg')),
+                  Expanded(child: _photoThumb(documentUrl, '// document.jpg')),
               ]),
             ),
           Padding(
@@ -638,8 +655,7 @@ class _AdminMlMonitorPanelState extends State<AdminMlMonitorPanel>
                 onTap: () => _copyLogs(logs),
                 borderRadius: BorderRadius.circular(4),
                 child: const Padding(
-                  padding:
-                      EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                  padding: EdgeInsets.symmetric(horizontal: 6, vertical: 3),
                   child: Row(children: [
                     Icon(Icons.copy_rounded, size: 11, color: _Term.muted),
                     SizedBox(width: 4),
@@ -688,9 +704,7 @@ class _AdminMlMonitorPanelState extends State<AdminMlMonitorPanel>
         children: [
           Text(e.time,
               style: const TextStyle(
-                  fontFamily: _Term.mono,
-                  fontSize: 10.5,
-                  color: _Term.dim)),
+                  fontFamily: _Term.mono, fontSize: 10.5, color: _Term.dim)),
           const SizedBox(width: 8),
           SizedBox(
             width: 38,
@@ -721,9 +735,7 @@ class _AdminMlMonitorPanelState extends State<AdminMlMonitorPanel>
       children: [
         Text(label,
             style: const TextStyle(
-                fontFamily: _Term.mono,
-                fontSize: 10.5,
-                color: _Term.muted)),
+                fontFamily: _Term.mono, fontSize: 10.5, color: _Term.muted)),
         const SizedBox(height: 4),
         ClipRRect(
           borderRadius: BorderRadius.circular(4),
@@ -753,9 +765,9 @@ class _AdminMlMonitorPanelState extends State<AdminMlMonitorPanel>
     _showToast('// logs copied to clipboard');
   }
 
-  // ─────────────────────────────────────────────────────────────────────────
-  //  TAB 2 — Approved history
-  // ─────────────────────────────────────────────────────────────────────────
+  
+  
+  
   Widget _buildApprovedTab() {
     return Column(children: [
       _buildHistoryFilterRow(),
@@ -775,9 +787,7 @@ class _AdminMlMonitorPanelState extends State<AdminMlMonitorPanel>
         child: Row(children: [
           const Text('--since: ',
               style: TextStyle(
-                  fontFamily: _Term.mono,
-                  fontSize: 11.5,
-                  color: _Term.muted)),
+                  fontFamily: _Term.mono, fontSize: 11.5, color: _Term.muted)),
           _historyChip('all-time', 'all'),
           const SizedBox(width: 6),
           _historyChip('today', 'today'),
@@ -813,19 +823,13 @@ class _AdminMlMonitorPanelState extends State<AdminMlMonitorPanel>
 
   Widget _buildHistoryStream() {
     return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-      stream: _db
-          .collection('verification_requests')
-          .where('mode', isEqualTo: 'auto')
-          .where('status', isEqualTo: 'approved')
-          .orderBy('submittedAt', descending: true)
-          .limit(100)
-          .snapshots(),
+      stream: _historyStream ?? _buildHistoryStreamQuery(),
       builder: (context, snap) {
         if (snap.connectionState == ConnectionState.waiting) {
           return _loadingPlaceholder();
         }
         if (snap.hasError) {
-          return _errorPlaceholder(snap.error.toString());
+          return _errorPlaceholder(_friendlyError(snap.error));
         }
         var docs = snap.data?.docs ?? [];
 
@@ -978,11 +982,11 @@ class _AdminMlMonitorPanelState extends State<AdminMlMonitorPanel>
     );
   }
 
-  // ── Placeholders ──────────────────────────────────────────────────────────
+  
   Widget _loadingPlaceholder() => Container(
         color: _Term.bg,
-        child: const Center(
-            child: CircularProgressIndicator(color: _Term.green)),
+        child:
+            const Center(child: CircularProgressIndicator(color: _Term.green)),
       );
 
   Widget _errorPlaceholder(String err) => Container(
@@ -1042,7 +1046,26 @@ class _AdminMlMonitorPanelState extends State<AdminMlMonitorPanel>
     );
   }
 
-  // ── Helpers ───────────────────────────────────────────────────────────────
+  
+
+  
+  
+  
+  String _friendlyError(Object? err) {
+    if (err == null) return 'unknown';
+    final raw = err.toString();
+    if (raw.contains('failed-precondition') || raw.contains('requires an index')) {
+      return 'Firestore index missing — run\n'
+          '`firebase deploy --only firestore:indexes`';
+    }
+    if (raw.contains('INTERNAL ASSERTION') ||
+        raw.contains('Unexpected state')) {
+      return 'Firestore listener crash. Reload page.';
+    }
+    if (raw.length > 200) return '${raw.substring(0, 200)}…';
+    return raw;
+  }
+
   Color _statusColor(String status) {
     switch (status) {
       case 'approved':
@@ -1070,8 +1093,6 @@ class _AdminMlMonitorPanelState extends State<AdminMlMonitorPanel>
   }
 }
 
-// ─── Sub-widgets ─────────────────────────────────────────────────────────────
-
 class _HistoryAvatar extends StatelessWidget {
   const _HistoryAvatar({this.url});
   final String? url;
@@ -1084,67 +1105,4 @@ class _HistoryAvatar extends StatelessWidget {
       decoration: BoxDecoration(
         color: _Term.bg,
         borderRadius: BorderRadius.circular(4),
-        border: Border.all(color: _Term.border),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: url != null && url!.isNotEmpty
-          ? Image.network(url!,
-              fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => _fallback())
-          : _fallback(),
-    );
-  }
-
-  Widget _fallback() => Container(
-        color: _Term.bg,
-        alignment: Alignment.center,
-        child:
-            const Icon(Icons.person_rounded, color: _Term.dim, size: 22),
-      );
-}
-
-class _UserNameLine extends StatelessWidget {
-  const _UserNameLine({required this.userId});
-  final String userId;
-
-  @override
-  Widget build(BuildContext context) {
-    return FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-      future:
-          FirebaseFirestore.instance.collection('users').doc(userId).get(),
-      builder: (context, snap) {
-        final data = snap.data?.data();
-        final name = data?['name'] as String? ?? 'unknown';
-        final age = data?['age'];
-        return RichText(
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          text: TextSpan(
-            style: const TextStyle(
-                fontFamily: _Term.mono,
-                fontSize: 12,
-                fontWeight: FontWeight.w700,
-                color: _Term.text),
-            children: [
-              const TextSpan(
-                  text: '> ', style: TextStyle(color: _Term.green)),
-              TextSpan(text: name),
-              if (age != null)
-                TextSpan(
-                    text: ', $age',
-                    style: const TextStyle(
-                        color: _Term.muted, fontWeight: FontWeight.w500)),
-            ],
-          ),
-        );
-      },
-    );
-  }
-}
-
-class _LogEntry {
-  const _LogEntry(this.time, this.level, this.msg);
-  final String time;
-  final String level;
-  final String msg;
-}
+        border: Border.all(color: _Term.bor

@@ -66,7 +66,7 @@ class RoomModel {
 
   final List<String> pendingRequests;
 
-  /// True when the creator has locked the room from new entrants.
+  
   final bool isClosed;
 
   RoomModel({

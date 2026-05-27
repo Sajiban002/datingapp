@@ -67,12 +67,12 @@ class _ImageCropperPageState extends State<ImageCropperPage> {
   bool _processing = false;
   String? _error;
 
-  // Layout (set in build)
-  Rect _imageRect = Rect.zero;   // image bounds inside the viewport
-  Rect _cropRect = Rect.zero;    // current crop rectangle
-  Size _viewport = Size.zero;    // available area for image+crop
+  
+  Rect _imageRect = Rect.zero;   
+  Rect _cropRect = Rect.zero;    
+  Size _viewport = Size.zero;    
 
-  // Minimum handle area
+  
   static const double _minSide = 60;
 
   @override
@@ -96,7 +96,7 @@ class _ImageCropperPageState extends State<ImageCropperPage> {
       stream.addListener(listener);
       final ui.Image image = await completer.future;
 
-      // Also grab raw bytes so we can use the `image` package for cropping.
+      
       final byteData =
           await image.toByteData(format: ui.ImageByteFormat.png);
       if (!mounted) return;
@@ -121,7 +121,7 @@ class _ImageCropperPageState extends State<ImageCropperPage> {
     }
   }
 
-  /// Compute image+crop layout for a viewport.
+  
   void _layout(Size viewport) {
     if (_uiImage == null) return;
     _viewport = viewport;
@@ -129,7 +129,7 @@ class _ImageCropperPageState extends State<ImageCropperPage> {
     final imgW = _uiImage!.width.toDouble();
     final imgH = _uiImage!.height.toDouble();
 
-    // Fit image inside viewport
+    
     final scale =
         (viewport.width / imgW).clamp(0.0, double.infinity);
     final scaleH = viewport.height / imgH;
@@ -145,7 +145,7 @@ class _ImageCropperPageState extends State<ImageCropperPage> {
         _imageRect.size != newImageRect.size) {
       _cropRect = _initialCropFor(newImageRect);
     } else {
-      // Re-fit current crop into the new image bounds
+      
       _cropRect = _clampToImage(_cropRect, newImageRect);
     }
     _imageRect = newImageRect;
@@ -154,7 +154,7 @@ class _ImageCropperPageState extends State<ImageCropperPage> {
   Rect _initialCropFor(Rect imageRect) {
     final aspect = _aspect;
     if (aspect == null) {
-      // free — inset 8% from the image
+      
       final inset = imageRect.shortestSide * 0.05;
       return imageRect.deflate(inset);
     }
@@ -184,7 +184,7 @@ class _ImageCropperPageState extends State<ImageCropperPage> {
     });
   }
 
-  // ---------- Gesture handling ----------
+  
 
   _CropHandle? _activeHandle;
   late Rect _gestureStartRect;
@@ -325,7 +325,7 @@ class _ImageCropperPageState extends State<ImageCropperPage> {
     return Rect.fromLTRB(l, t, r, b);
   }
 
-  // ---------- Output ----------
+  
 
   Future<void> _confirm() async {
     if (_processing || _uiImage == null || _rawBytes == null) return;
@@ -362,7 +362,7 @@ class _ImageCropperPageState extends State<ImageCropperPage> {
     }
   }
 
-  // ---------- Build ----------
+  
 
   @override
   Widget build(BuildContext context) {
@@ -561,7 +561,7 @@ class _CropOverlayPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final full = Offset.zero & size;
-    // Dim outside crop rect with even-odd path
+    
     final dim = Paint()..color = Colors.black.withOpacity(0.55);
     final path = Path()
       ..addRect(full)
@@ -569,14 +569,14 @@ class _CropOverlayPainter extends CustomPainter {
       ..fillType = PathFillType.evenOdd;
     canvas.drawPath(path, dim);
 
-    // Frame
+    
     final frame = Paint()
       ..color = Colors.white
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.4;
     canvas.drawRect(cropRect, frame);
 
-    // Rule-of-thirds grid
+    
     final grid = Paint()
       ..color = Colors.white.withOpacity(0.35)
       ..style = PaintingStyle.stroke
@@ -596,7 +596,7 @@ class _CropOverlayPainter extends CustomPainter {
       );
     }
 
-    // Corner brackets
+    
     final corner = Paint()
       ..color = Colors.white
       ..style = PaintingStyle.stroke
@@ -614,7 +614,7 @@ class _CropOverlayPainter extends CustomPainter {
     l(c.bottomRight, c.bottomRight + const Offset(-len, 0));
     l(c.bottomRight, c.bottomRight + const Offset(0, -len));
 
-    // Edge midpoint indicators
+    
     final mid = Paint()
       ..color = Colors.white
       ..style = PaintingStyle.stroke

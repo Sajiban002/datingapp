@@ -301,6 +301,8 @@ class _ChatListPageState extends State<ChatListPage> {
                 children: [
                   Text(
                     request.senderName,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: GoogleFonts.poppins(
                       fontSize: 18,
                       fontWeight: FontWeight.bold,
@@ -310,6 +312,8 @@ class _ChatListPageState extends State<ChatListPage> {
                   const SizedBox(height: 4),
                   Text(
                     'хочет с вами общаться!',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: GoogleFonts.poppins(
                       fontSize: 14,
                       color: secondary,

@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:dating_app/pages/admin/admin_shell.dart';
 import 'package:dating_app/pages/main_navigation_page.dart';
 import 'package:dating_app/pages/profile_setup_page.dart';
 import 'package:dating_app/pages/welcome_page.dart';
@@ -22,14 +23,44 @@ class AuthWrapper extends StatelessWidget {
           return const WelcomePage();
         }
 
-        return _AuthGate(uid: user.uid);
+        
+        
+        
+        return _AuthGate(
+          key: ValueKey('auth_gate_${user.uid}'),
+          uid: user.uid,
+        );
       },
     );
   }
 }
 
 class _AuthGate extends StatelessWidget {
-  const _AuthGate({required this.uid});
+  const _AuthGate({super.key, required this.uid});
+  final String uid;
+
+  @override
+  Widget build(BuildContext context) {
+    
+    return FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      future: FirebaseFirestore.instance.collection('admins').doc(uid).get(),
+      builder: (context, adminSnap) {
+        if (adminSnap.connectionState == ConnectionState.waiting) {
+          return const _LoadingScreen();
+        }
+
+        final isAdmin = adminSnap.data?.exists == true;
+        if (isAdmin) return const AdminShell();
+
+        
+        return _UserGate(uid: uid);
+      },
+    );
+  }
+}
+
+class _UserGate extends StatelessWidget {
+  const _UserGate({required this.uid});
   final String uid;
 
   @override
@@ -152,43 +183,4 @@ class _BannedScreen extends StatelessWidget {
               Text(
                 'Аккаунт заблокирован',
                 textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w700,
-                  color: scheme.onSurface,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                reason ?? 'Поступило слишком много жалоб от пользователей.',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 14,
-                  color: scheme.onSurface.withOpacity(0.65),
-                  height: 1.4,
-                ),
-              ),
-              const SizedBox(height: 14),
-              Text(
-                'Осталось: ${hours}ч ${minutes}м',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                  color: scheme.onSurface,
-                ),
-              ),
-              const SizedBox(height: 32),
-              ElevatedButton(
-                onPressed: () async {
-                  await FirebaseAuth.instance.signOut();
-                },
-                child: const Text('Выйти'),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
+                st

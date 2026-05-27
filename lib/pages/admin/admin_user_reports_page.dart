@@ -1,4 +1,3 @@
-
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dating_app/services/moderation_service.dart';
 import 'package:dating_app/theme/app_colors.dart';
@@ -16,11 +15,15 @@ class _AdminUserReportsPageState extends State<AdminUserReportsPage>
     with SingleTickerProviderStateMixin {
   final _moderation = ModerationService();
   late final TabController _tab;
+  late final Stream<QuerySnapshot<Map<String, dynamic>>> _againstStream;
+  late final Stream<QuerySnapshot<Map<String, dynamic>>> _byStream;
 
   @override
   void initState() {
     super.initState();
     _tab = TabController(length: 2, vsync: this);
+    _againstStream = _moderation.watchReportsAgainst(widget.userId);
+    _byStream = _moderation.watchReportsBy(widget.userId);
   }
 
   @override
@@ -78,12 +81,12 @@ class _AdminUserReportsPageState extends State<AdminUserReportsPage>
               children: [
                 _ReportsList(
                   emptyText: 'На этого пользователя ещё никто не жаловался',
-                  stream: _moderation.watchReportsAgainst(widget.userId),
+                  stream: _againstStream,
                   showPartyAs: PartyMode.reporter,
                 ),
                 _ReportsList(
                   emptyText: 'Этот пользователь не отправлял жалоб',
-                  stream: _moderation.watchReportsBy(widget.userId),
+                  stream: _byStream,
                   showPartyAs: PartyMode.reported,
                 ),
               ],
@@ -446,8 +449,7 @@ class ReportCard extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             Container(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               decoration: BoxDecoration(
                 color: AppColors.brandSoft,
                 borderRadius: BorderRadius.circular(8),
@@ -621,7 +623,8 @@ class _ActionRow extends StatelessWidget {
         await mod.setReportStatus(reportId: reportId, status: s);
         if (!context.mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(s == 'reviewed' ? 'Отмечено как обработано' : 'Отклонено'),
+          content:
+              Text(s == 'reviewed' ? 'Отмечено как обработано' : 'Отклонено'),
           behavior: SnackBarBehavior.floating,
         ));
       } catch (e) {

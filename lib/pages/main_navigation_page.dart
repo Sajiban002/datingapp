@@ -6,7 +6,7 @@ import 'package:dating_app/models/call_model.dart';
 import 'package:dating_app/pages/call_page.dart';
 import 'package:dating_app/pages/chat_list_page.dart';
 import 'package:dating_app/pages/home_page.dart';
-import 'package:dating_app/pages/map_hub_page.dart';
+import 'package:dating_app/pages/mapbox_map_page.dart';
 import 'package:dating_app/pages/my_profile_page.dart';
 import 'package:dating_app/pages/rooms/rooms_list_page.dart';
 import 'package:dating_app/services/call_service.dart';
@@ -33,12 +33,16 @@ class _MainNavigationPageState extends State<MainNavigationPage> {
 
   final CallService _callService = CallService();
 
-  static const List<Widget> _pages = <Widget>[
-    HomePage(),
-    MapHubPage(),
-    RoomsListPage(),
-    ChatListPage(),
-    MyProfilePage(),
+  
+  
+  final ValueNotifier<bool> _mapTabActive = ValueNotifier(false);
+
+  late final List<Widget> _pages = <Widget>[
+    const HomePage(),
+    MapboxMapPage(activeNotifier: _mapTabActive),
+    const RoomsListPage(),
+    const ChatListPage(),
+    const MyProfilePage(),
   ];
 
   @override
@@ -53,6 +57,7 @@ class _MainNavigationPageState extends State<MainNavigationPage> {
     _notifSub?.cancel();
     _incomingCallSub?.cancel();
     _callService.dispose();
+    _mapTabActive.dispose();
     super.dispose();
   }
 
@@ -213,6 +218,8 @@ class _MainNavigationPageState extends State<MainNavigationPage> {
 
   void _onItemTapped(int index) {
     setState(() => _selectedIndex = index);
+    
+    _mapTabActive.value = index == 1;
   }
 
   @override
@@ -274,23 +281,4 @@ class _CustomBottomNavBar extends StatelessWidget {
           BottomNavigationBarItem(
             icon: Icon(CupertinoIcons.person),
             activeIcon: Icon(CupertinoIcons.person_fill),
-            label: 'Профиль',
-          ),
-        ],
-        currentIndex: selectedIndex,
-        onTap: onItemTapped,
-        type: BottomNavigationBarType.fixed,
-        backgroundColor: scheme.surface,
-        selectedItemColor: scheme.primary,
-        unselectedItemColor: scheme.onSurface.withOpacity(0.5),
-        showSelectedLabels: true,
-        showUnselectedLabels: false,
-        elevation: 0,
-        selectedLabelStyle: const TextStyle(
-          fontSize: 11,
-          fontWeight: FontWeight.w500,
-        ),
-      ),
-    );
-  }
-}
+            label: 'Пр�

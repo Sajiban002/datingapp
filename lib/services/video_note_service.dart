@@ -65,8 +65,8 @@ class VideoNoteService {
   Future<bool> ensurePermissions() async {
     if (kIsWeb) return true;
     try {
-      // Check current status before requesting – avoids a no-op request when
-      // permission was permanently denied (the dialog won't appear anyway).
+      
+      
       final camStatus = await Permission.camera.status;
       final micStatus = await Permission.microphone.status;
 
@@ -84,7 +84,7 @@ class VideoNoteService {
     }
   }
 
-  /// Returns true if the user has permanently denied camera or microphone.
+  
   Future<bool> isPermissionPermanentlyDenied() async {
     if (kIsWeb) return false;
     try {

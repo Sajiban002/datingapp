@@ -12,6 +12,7 @@ import 'package:dating_app/services/firestore_service.dart';
 import 'package:dating_app/services/moderation_service.dart';
 import 'package:dating_app/services/chat_photo_service.dart';
 import 'package:dating_app/services/image_picker_service.dart';
+import 'package:dating_app/services/privacy_service.dart';
 import 'package:dating_app/services/voice_message_service.dart';
 import 'package:dating_app/widgets/image_cropper_page.dart';
 import 'package:dating_app/widgets/message_actions_overlay.dart';
@@ -55,6 +56,7 @@ class _ChatPageState extends State<ChatPage> {
   final _voiceService = VoiceMessageService();
   final _callService = CallService();
   final _moderationService = ModerationService();
+  final _privacyService = PrivacyService();
   final _messageController = TextEditingController();
   final _scrollController = ScrollController();
   final _currentUserId = FirebaseAuth.instance.currentUser!.uid;
@@ -140,6 +142,17 @@ class _ChatPageState extends State<ChatPage> {
 
   Future<void> _startVoiceCall() async {
     if (_startingCall) return;
+
+    
+    final peerPrivacy = await _privacyService.get(widget.otherUserId);
+    if (!peerPrivacy.allowCalls) {
+      _showPrivacyBlocked(
+        feature: 'звонки',
+        name: widget.otherUserName,
+      );
+      return;
+    }
+
     final status = await Permission.microphone.request();
     if (!status.isGranted) {
       if (!mounted) return;
@@ -252,6 +265,17 @@ class _ChatPageState extends State<ChatPage> {
 
   Future<void> _sendVoice(String filePath, Duration duration) async {
     if (_uploadingVoice) return;
+
+    
+    final peerPrivacy = await _privacyService.get(widget.otherUserId);
+    if (!peerPrivacy.allowVoice) {
+      _showPrivacyBlocked(
+        feature: 'голосовые сообщения',
+        name: widget.otherUserName,
+      );
+      return;
+    }
+
     setState(() => _uploadingVoice = true);
     try {
       final uploaded = await _voiceService.upload(
@@ -346,12 +370,80 @@ class _ChatPageState extends State<ChatPage> {
     );
   }
 
+  void _showPrivacyBlocked({required String feature, required String name}) {
+    if (!mounted) return;
+    final scheme = Theme.of(context).colorScheme;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: scheme.surface,
+        elevation: 4,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: BorderSide(color: scheme.outlineVariant),
+        ),
+        duration: const Duration(seconds: 4),
+        content: Row(
+          children: [
+            Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                color: AppColors.warning.withOpacity(0.15),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(Icons.do_not_disturb_on_outlined,
+                  color: AppColors.warning, size: 18),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '$name не принимает $feature',
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      color: scheme.onSurface,
+                    ),
+                  ),
+                  const SizedBox(height: 1),
+                  Text(
+                    'Пользователь отключил эту функцию в настройках приватности',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: scheme.onSurface.withOpacity(0.6),
+                      height: 1.3,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _pickAndSendPhoto() async {
     if (_uploadingPhoto) return;
     if (!_meVerified) {
       _showVerifiedRequired('фото');
       return;
     }
+
+    
+    final peerPrivacy = await _privacyService.get(widget.otherUserId);
+    if (!peerPrivacy.allowPhotos) {
+      _showPrivacyBlocked(
+        feature: 'фото',
+        name: widget.otherUserName,
+      );
+      return;
+    }
+
     final imageService = ImagePickerService();
     final cropped = await imageService.pickAndCrop(
       context: context,
@@ -776,16 +868,14 @@ class _ChatPageState extends State<ChatPage> {
               : const Icon(Icons.call_outlined),
           onPressed: _startingCall ? null : _startVoiceCall,
         ),
-        IconButton(
-          tooltip: 'Тема',
-          icon: const Icon(Icons.palette_outlined),
-          onPressed: _openThemePicker,
-        ),
         PopupMenuButton<String>(
           tooltip: 'Ещё',
           icon: const Icon(Icons.more_vert_rounded),
           onSelected: (v) {
             switch (v) {
+              case 'theme':
+                _openThemePicker();
+                break;
               case 'report':
                 _reportFromChat();
                 break;
@@ -795,6 +885,16 @@ class _ChatPageState extends State<ChatPage> {
             }
           },
           itemBuilder: (_) => const [
+            PopupMenuItem(
+              value: 'theme',
+              child: Row(
+                children: [
+                  Icon(Icons.palette_outlined, size: 20),
+                  SizedBox(width: 10),
+                  Text('Тема чата'),
+                ],
+              ),
+            ),
             PopupMenuItem(
               value: 'report',
               child: Row(
@@ -1411,130 +1511,4 @@ class _MessageBubbleState extends State<_MessageBubble> {
                   height: 200,
                   color: theme.otherBubble,
                   alignment: Alignment.center,
-                  child:
-                      const CircularProgressIndicator(strokeWidth: 2),
-                ),
-        ),
-      );
-    }
-    return Container(
-      padding: EdgeInsets.symmetric(
-        horizontal: message.isVoice ? 10 : 14,
-        vertical: message.isVoice ? 8 : 10,
-      ),
-      decoration: BoxDecoration(
-        color: bubbleColor,
-        borderRadius: radius,
-        border: Border.all(color: theme.border),
-      ),
-      child: message.isVoice
-          ? VoicePlayerBubble(
-              url: message.voiceUrl!,
-              durationMs: message.voiceDurationMs ?? 0,
-              foreground: textColor,
-              accent: AppColors.brand,
-            )
-          : Text(
-              message.text,
-              softWrap: true,
-              style: GoogleFonts.poppins(
-                fontSize: 14.5,
-                height: 1.4,
-                color: textColor,
-              ),
-            ),
-    );
-  }
-}
-
-class _MessageEntry extends StatefulWidget {
-  const _MessageEntry({super.key, required this.child});
-  final Widget child;
-
-  @override
-  State<_MessageEntry> createState() => _MessageEntryState();
-}
-
-class _MessageEntryState extends State<_MessageEntry>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _ctrl;
-
-  @override
-  void initState() {
-    super.initState();
-    _ctrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 280),
-    );
-    _ctrl.forward();
-  }
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _ctrl,
-      builder: (context, child) {
-        final t = Curves.easeOutCubic.transform(_ctrl.value);
-        return Opacity(
-          opacity: t,
-          child: Transform.translate(
-            offset: Offset(0, (1 - t) * 12),
-            child: child,
-          ),
-        );
-      },
-      child: widget.child,
-    );
-  }
-}
-
-class _MiniAvatar extends StatelessWidget {
-  const _MiniAvatar({
-    required this.url,
-    required this.name,
-    this.size = 28,
-  });
-  final String url;
-  final String name;
-  final double size;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      width: size,
-      height: size,
-      child: ClipOval(
-        child: url.isEmpty
-            ? _fallback()
-            : Image.network(
-                url,
-                fit: BoxFit.cover,
-                errorBuilder: (_, __, ___) => _fallback(),
-              ),
-      ),
-    );
-  }
-
-  Widget _fallback() {
-    final letter =
-        (name.trim().isEmpty ? '?' : name.trim()[0]).toUpperCase();
-    return Container(
-      color: AppColors.surfaceAlt,
-      alignment: Alignment.center,
-      child: Text(
-        letter,
-        style: GoogleFonts.poppins(
-          fontSize: size * 0.42,
-          fontWeight: FontWeight.w600,
-          color: AppColors.textSecondary,
-        ),
-      ),
-    );
-  }
-}
+  

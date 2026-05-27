@@ -1,4 +1,4 @@
-
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dating_app/pages/auth_wrapper.dart';
 import 'package:dating_app/pages/onboarding_intro_page.dart';
 import 'package:dating_app/firebase_options.dart';
@@ -14,6 +14,9 @@ Future<void> main() async {
 
   await Firebase.initializeApp(
     options: DefaultFirebaseOptions.currentPlatform,
+  );
+  FirebaseFirestore.instance.settings = const Settings(
+    persistenceEnabled: false,
   );
 
   await initializeDateFormatting('ru', null);
@@ -59,8 +62,7 @@ class _AppRoot extends StatefulWidget {
 }
 
 class _AppRootState extends State<_AppRoot> {
-  late final Future<bool> _onboardingSeenFuture =
-      OnboardingIntroPage.hasSeen();
+  late final Future<bool> _onboardingSeenFuture = OnboardingIntroPage.hasSeen();
 
   @override
   Widget build(BuildContext context) {

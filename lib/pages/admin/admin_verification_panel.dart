@@ -1,4 +1,3 @@
-
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dating_app/services/verification_service.dart';
 import 'package:dating_app/theme/app_colors.dart';
@@ -9,20 +8,50 @@ class AdminVerificationPanel extends StatefulWidget {
   const AdminVerificationPanel({super.key});
 
   @override
-  State<AdminVerificationPanel> createState() =>
-      _AdminVerificationPanelState();
+  State<AdminVerificationPanel> createState() => _AdminVerificationPanelState();
 }
 
 class _AdminVerificationPanelState extends State<AdminVerificationPanel> {
   final _service = VerificationService();
 
-  /// 'pending' | 'approved' | 'rejected' | 'all'
+  
   String _selectedStatus = 'pending';
 
-  /// null = all types | 'auto' = AI | 'manual' = manual
+  
   String? _selectedMode;
+  late Stream<QuerySnapshot<Map<String, dynamic>>> _modeCountsStream;
+  late Stream<QuerySnapshot<Map<String, dynamic>>> _verificationStream;
 
   static const String _tag = 'AdminVerificationPanel';
+
+  @override
+  void initState() {
+    super.initState();
+    _rebuildStreams();
+  }
+
+  void _rebuildStreams() {
+    Query<Map<String, dynamic>> countQuery =
+        FirebaseFirestore.instance.collection('verification_requests');
+    Query<Map<String, dynamic>> listQuery = countQuery;
+
+    if (_selectedStatus != 'all') {
+      countQuery = countQuery.where('status', isEqualTo: _selectedStatus);
+      listQuery = listQuery.where('status', isEqualTo: _selectedStatus);
+    }
+
+    _modeCountsStream = countQuery.snapshots();
+    _verificationStream =
+        listQuery.orderBy('submittedAt', descending: true).snapshots();
+  }
+
+  void _setStatus(String value) {
+    if (_selectedStatus == value) return;
+    setState(() {
+      _selectedStatus = value;
+      _rebuildStreams();
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -37,7 +66,7 @@ class _AdminVerificationPanelState extends State<AdminVerificationPanel> {
     );
   }
 
-  // ── Filters ───────────────────────────────────────────────────────────────
+  
 
   Widget _buildFilters() {
     return Container(
@@ -49,7 +78,7 @@ class _AdminVerificationPanelState extends State<AdminVerificationPanel> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // ── Row 1: status filter ─────────────────────────────────────────
+          
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
@@ -63,32 +92,23 @@ class _AdminVerificationPanelState extends State<AdminVerificationPanel> {
                 _filterChip('Отклонено', 'rejected',
                     icon: Icons.cancel_rounded),
                 const SizedBox(width: 8),
-                _filterChip('Все статусы', 'all',
-                    icon: Icons.list_rounded),
+                _filterChip('Все статусы', 'all', icon: Icons.list_rounded),
               ],
             ),
           ),
           const SizedBox(height: 10),
-          // ── Row 2: segmented mode filter with counts ────────────────────
+          
           _buildModeSegmented(),
         ],
       ),
     );
   }
 
-  /// Segmented control style "Все / Ручная / ИИ" with real-time counts
-  /// derived from a side-stream of the same status filter.
+  
+  
   Widget _buildModeSegmented() {
-    // Side query mirroring main filter (status only) — used purely to count
-    // manual vs AI requests so chips can show live numbers.
-    Query<Map<String, dynamic>> q =
-        FirebaseFirestore.instance.collection('verification_requests');
-    if (_selectedStatus != 'all') {
-      q = q.where('status', isEqualTo: _selectedStatus);
-    }
-
     return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-      stream: q.snapshots(),
+      stream: _modeCountsStream,
       builder: (context, snap) {
         int total = 0, ai = 0, manual = 0;
         if (snap.hasData) {
@@ -179,8 +199,7 @@ class _AdminVerificationPanelState extends State<AdminVerificationPanel> {
                 )),
             const SizedBox(width: 5),
             Container(
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
               decoration: BoxDecoration(
                 color: isActive
                     ? activeColor.withOpacity(0.13)
@@ -192,9 +211,7 @@ class _AdminVerificationPanelState extends State<AdminVerificationPanel> {
                 style: TextStyle(
                   fontSize: 10.5,
                   fontWeight: FontWeight.w800,
-                  color: isActive
-                      ? activeColor
-                      : AppColors.textMuted,
+                  color: isActive ? activeColor : AppColors.textMuted,
                 ),
               ),
             ),
@@ -207,7 +224,7 @@ class _AdminVerificationPanelState extends State<AdminVerificationPanel> {
   Widget _filterChip(String label, String value, {IconData? icon}) {
     final isSelected = _selectedStatus == value;
     return GestureDetector(
-      onTap: () => setState(() => _selectedStatus = value),
+      onTap: () => _setStatus(value),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 150),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
@@ -241,20 +258,11 @@ class _AdminVerificationPanelState extends State<AdminVerificationPanel> {
     );
   }
 
-  // ── List ──────────────────────────────────────────────────────────────────
+  
 
   Widget _buildVerificationList() {
-    Query<Map<String, dynamic>> query =
-        FirebaseFirestore.instance.collection('verification_requests');
-
-    if (_selectedStatus != 'all') {
-      query = query.where('status', isEqualTo: _selectedStatus);
-    }
-
-    query = query.orderBy('submittedAt', descending: true);
-
     return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-      stream: query.snapshots(),
+      stream: _verificationStream,
       builder: (context, snapshot) {
         if (snapshot.hasError) {
           return Center(
@@ -273,12 +281,12 @@ class _AdminVerificationPanelState extends State<AdminVerificationPanel> {
 
         var docs = snapshot.data?.docs ?? [];
 
-        // Client-side mode filter
+        
         if (_selectedMode != null) {
           if (_selectedMode == 'auto') {
             docs = docs.where((d) => d.data()['mode'] == 'auto').toList();
           } else {
-            // manual = anything that is NOT 'auto' (null, 'manual', missing)
+            
             docs = docs.where((d) => d.data()['mode'] != 'auto').toList();
           }
         }
@@ -356,7 +364,7 @@ class _AdminVerificationPanelState extends State<AdminVerificationPanel> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Status + mode + date row
+            
             Row(
               children: [
                 _StatusPill(status: status),
@@ -605,8 +613,8 @@ class _AdminVerificationPanelState extends State<AdminVerificationPanel> {
                 hintStyle: const TextStyle(color: AppColors.textMuted),
                 filled: true,
                 fillColor: AppColors.surface,
-                contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 12, vertical: 10),
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(10),
                   borderSide: const BorderSide(color: AppColors.border),
@@ -687,8 +695,6 @@ class _AdminVerificationPanelState extends State<AdminVerificationPanel> {
   }
 }
 
-// ── Sub-widgets ───────────────────────────────────────────────────────────────
-
 class _StatusPill extends StatelessWidget {
   const _StatusPill({required this.status});
   final String status;
@@ -747,15 +753,13 @@ class _StatusPill extends StatelessWidget {
   }
 }
 
-/// Badge showing whether verification was done by AI or manually.
 class _ModeBadge extends StatelessWidget {
   const _ModeBadge({required this.isAI});
   final bool isAI;
 
   @override
   Widget build(BuildContext context) {
-    final color =
-        isAI ? AppColors.success : const Color(0xFF8B5CF6);
+    final color = isAI ? AppColors.success : const Color(0xFF8B5CF6);
     final icon = isAI ? Icons.smart_toy_rounded : Icons.person_rounded;
     final label = isAI ? 'ИИ' : 'Ручная';
 
@@ -792,8 +796,7 @@ class _UserRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-      future:
-          FirebaseFirestore.instance.collection('users').doc(userId).get(),
+      future: FirebaseFirestore.instance.collection('users').doc(userId).get(),
       builder: (context, userSnapshot) {
         final userData = userSnapshot.data?.data();
         final name = userData?['name'] as String? ?? 'Неизвестно';

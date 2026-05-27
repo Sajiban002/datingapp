@@ -1,4 +1,3 @@
-
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -46,10 +45,8 @@ class _AdminUsersPanelState extends State<AdminUsersPanel> {
     final id = ++_runId;
     setState(() => _searching = true);
     try {
-      final snap = await FirebaseFirestore.instance
-          .collection('users')
-          .limit(50)
-          .get();
+      final snap =
+          await FirebaseFirestore.instance.collection('users').limit(50).get();
       if (!mounted || id != _runId) return;
       final list = snap.docs.map(UserModel.fromFirestore).toList();
       list.sort((a, b) {
@@ -128,8 +125,7 @@ class _AdminUsersPanelState extends State<AdminUsersPanel> {
         style: const TextStyle(fontSize: 14),
         decoration: InputDecoration(
           hintText: 'Поиск по нику или имени',
-          hintStyle:
-              const TextStyle(color: AppColors.textMuted, fontSize: 14),
+          hintStyle: const TextStyle(color: AppColors.textMuted, fontSize: 14),
           prefixIcon:
               const Icon(Icons.search_rounded, color: AppColors.textMuted),
           suffixIcon: _searchCtrl.text.isEmpty
@@ -289,10 +285,15 @@ class _AdminUserDetailPageState extends State<AdminUserDetailPage> {
   UserModel? _user;
   bool _loading = true;
   String? _error;
+  late final Stream<DocumentSnapshot<Map<String, dynamic>>> _userDocStream;
 
   @override
   void initState() {
     super.initState();
+    _userDocStream = FirebaseFirestore.instance
+        .collection('users')
+        .doc(widget.uid)
+        .snapshots();
     _load();
   }
 
@@ -372,8 +373,7 @@ class _AdminUserDetailPageState extends State<AdminUserDetailPage> {
             child: const Text('Отмена'),
           ),
           ElevatedButton(
-            onPressed: () =>
-                Navigator.pop(ctx, reasonCtrl.text.trim()),
+            onPressed: () => Navigator.pop(ctx, reasonCtrl.text.trim()),
             style: ElevatedButton.styleFrom(
               backgroundColor: AppColors.error,
               foregroundColor: Colors.white,
@@ -392,16 +392,13 @@ class _AdminUserDetailPageState extends State<AdminUserDetailPage> {
           .doc(widget.uid)
           .update({
         'bannedUntil': Timestamp.fromDate(until),
-        'banReason': reason.isEmpty
-            ? 'Нарушение правил сообщества'
-            : reason,
+        'banReason': reason.isEmpty ? 'Нарушение правил сообщества' : reason,
       });
       await FirebaseFirestore.instance.collection('notifications').add({
         'userId': widget.uid,
         'kind': 'banned',
         'title': 'Spark',
-        'body':
-            'Ваш аккаунт заблокирован на 48 часов модератором. '
+        'body': 'Ваш аккаунт заблокирован на 48 часов модератором. '
             'Причина: ${reason.isEmpty ? "нарушение правил" : reason}.',
         'read': false,
         'createdAt': FieldValue.serverTimestamp(),
@@ -534,8 +531,7 @@ class _AdminUserDetailPageState extends State<AdminUserDetailPage> {
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx, true),
             style: ElevatedButton.styleFrom(
-              backgroundColor:
-                  destructive ? AppColors.error : AppColors.brand,
+              backgroundColor: destructive ? AppColors.error : AppColors.brand,
               foregroundColor: Colors.white,
             ),
             child: const Text('Подтвердить'),
@@ -615,8 +611,7 @@ class _AdminUserDetailPageState extends State<AdminUserDetailPage> {
           decoration: BoxDecoration(
             color: AppColors.surfaceAlt,
             image: cover.isNotEmpty
-                ? DecorationImage(
-                    image: NetworkImage(cover), fit: BoxFit.cover)
+                ? DecorationImage(image: NetworkImage(cover), fit: BoxFit.cover)
                 : null,
           ),
         ),
@@ -631,8 +626,7 @@ class _AdminUserDetailPageState extends State<AdminUserDetailPage> {
             child: CircleAvatar(
               radius: 36,
               backgroundColor: AppColors.surfaceAlt,
-              backgroundImage:
-                  avatar.isNotEmpty ? NetworkImage(avatar) : null,
+              backgroundImage: avatar.isNotEmpty ? NetworkImage(avatar) : null,
               child: avatar.isEmpty
                   ? const Icon(Icons.person,
                       color: AppColors.textMuted, size: 36)
@@ -786,10 +780,7 @@ class _AdminUserDetailPageState extends State<AdminUserDetailPage> {
 
   Widget _buildBanStatusCard() {
     return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-      stream: FirebaseFirestore.instance
-          .collection('users')
-          .doc(widget.uid)
-          .snapshots(),
+      stream: _userDocStream,
       builder: (context, snap) {
         if (!snap.hasData) return const SizedBox.shrink();
         final data = snap.data!.data();
@@ -954,9 +945,8 @@ class _AdminUserDetailPageState extends State<AdminUserDetailPage> {
       color: AppColors.surface,
       shape: RoundedRectangleBorder(
         side: BorderSide(
-          color: destructive
-              ? AppColors.error.withOpacity(0.4)
-              : AppColors.border,
+          color:
+              destructive ? AppColors.error.withOpacity(0.4) : AppColors.border,
         ),
         borderRadius: BorderRadius.circular(12),
       ),
@@ -968,10 +958,8 @@ class _AdminUserDetailPageState extends State<AdminUserDetailPage> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 16,
-                  color: disabled
-                      ? AppColors.textMuted
-                      : color),
+              Icon(icon,
+                  size: 16, color: disabled ? AppColors.textMuted : color),
               const SizedBox(width: 6),
               Text(
                 label,

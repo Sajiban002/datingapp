@@ -206,6 +206,10 @@ class FirestoreService {
         final name = (data['name'] as String?)?.trim() ?? '';
         if (name.isEmpty) continue;
 
+        
+        final privacy = data['privacy'];
+        if (privacy is Map && privacy['hideFromCards'] == true) continue;
+
         if (data['bannedUntil'] is Timestamp) {
           final until = (data['bannedUntil'] as Timestamp).toDate();
           if (until.isAfter(DateTime.now())) continue;
@@ -778,15 +782,4 @@ class FirestoreService {
           .toList();
     } catch (e, st) {
       AppLogger.e(_tag, 'getAllUsersWithLocation failed',
-          error: e, stackTrace: st);
-      return [];
-    }
-  }
-}
-
-class NearbyProfile {
-  final UserModel user;
-  final double distanceKm;
-
-  NearbyProfile({required this.user, required this.distanceKm});
-}
+          error: e, stackTrace: 

@@ -89,7 +89,7 @@ class _LoginPageState extends State<LoginPage> {
       resizeToAvoidBottomInset: true,
       body: Stack(
         children: [
-          // ── Gradient background ──────────────────────────────────────
+          
           Positioned.fill(
             child: Container(
               decoration: const BoxDecoration(
@@ -101,18 +101,18 @@ class _LoginPageState extends State<LoginPage> {
               ),
             ),
           ),
-          // ── Decorative blob painter ──────────────────────────────────
+          
           Positioned.fill(
             child: CustomPaint(
               painter: _BlobPainter(accent: _kAccent, primary: _kPrimary),
             ),
           ),
-          // ── Content ──────────────────────────────────────────────────
+          
           SafeArea(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // Top bar
+                
                 Padding(
                   padding: const EdgeInsets.fromLTRB(8, 10, 20, 0),
                   child: Row(
@@ -156,7 +156,7 @@ class _LoginPageState extends State<LoginPage> {
                   ),
                 ),
 
-                // Hero section
+                
                 Flexible(
                   child: Center(
                     child: Padding(
@@ -218,7 +218,7 @@ class _LoginPageState extends State<LoginPage> {
                   ),
                 ),
 
-                // ── White form card ───────────────────────────────────
+                
                 Container(
                   decoration: const BoxDecoration(
                     color: Colors.white,
@@ -237,7 +237,7 @@ class _LoginPageState extends State<LoginPage> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          // Drag handle
+                          
                           Center(
                             child: Container(
                               width: 36,
@@ -418,8 +418,6 @@ class _LoginPageState extends State<LoginPage> {
     );
   }
 }
-
-// ── Decorative background painter (same as onboarding) ──────────────────────
 
 class _BlobPainter extends CustomPainter {
   _BlobPainter({required this.accent, required this.primary});

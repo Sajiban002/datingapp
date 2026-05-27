@@ -1,4 +1,3 @@
-
 import 'dart:async';
 
 import 'package:dating_app/models/friend_request_model.dart';
@@ -88,9 +87,8 @@ class _FriendsSearchPageState extends State<FriendsSearchPage>
       final hidden = await _moderationSvc.fetchHiddenUids(_myUid);
       final all = await _firestoreSvc.getProfilesForSwipe(_myUid);
       if (!mounted || myId != _runId) return;
-      final filtered = all
-          .where((u) => u.uid != _myUid && !hidden.contains(u.uid))
-          .toList();
+      final filtered =
+          all.where((u) => u.uid != _myUid && !hidden.contains(u.uid)).toList();
       setState(() {
         _results = filtered;
         _searching = false;
@@ -125,7 +123,7 @@ class _FriendsSearchPageState extends State<FriendsSearchPage>
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 280), () {
       if (!mounted) return;
-      if (q == _query) return; // ничего не изменилось
+      if (q == _query) return; 
       setState(() => _query = q);
       _runSearch(q);
     });
@@ -159,9 +157,7 @@ class _FriendsSearchPageState extends State<FriendsSearchPage>
       });
       for (final u in filtered) {
         if (_stateCache.containsKey(u.uid)) continue;
-        _friendsSvc
-            .friendshipState(myUid: _myUid, otherUid: u.uid)
-            .then((s) {
+        _friendsSvc.friendshipState(myUid: _myUid, otherUid: u.uid).then((s) {
           if (!mounted) return;
           setState(() => _stateCache[u.uid] = s);
         }).catchError((_) {});
@@ -179,8 +175,7 @@ class _FriendsSearchPageState extends State<FriendsSearchPage>
     final scheme = Theme.of(context).colorScheme;
 
     final previousState = _stateCache[other.uid];
-    setState(
-        () => _stateCache[other.uid] = FriendshipState.outgoingPending);
+    setState(() => _stateCache[other.uid] = FriendshipState.outgoingPending);
     final messenger = ScaffoldMessenger.of(context);
     messenger.showSnackBar(
       SnackBar(
@@ -194,7 +189,8 @@ class _FriendsSearchPageState extends State<FriendsSearchPage>
     );
 
     try {
-      final me = _me ?? await (_meFuture ?? _firestoreSvc.getUserProfile(_myUid));
+      final me =
+          _me ?? await (_meFuture ?? _firestoreSvc.getUserProfile(_myUid));
       _me = me;
       if (me == null) throw StateError('Профиль не найден');
       await _friendsSvc.sendRequest(me: me, toUid: other.uid);
@@ -221,9 +217,13 @@ class _FriendsSearchPageState extends State<FriendsSearchPage>
   }
 
   Future<void> _cancelOutgoing(UserModel other) async {
-    await _friendsSvc.cancelOutgoing(myUid: _myUid, toUid: other.uid);
+    await _cancelOutgoingUid(other.uid);
+  }
+
+  Future<void> _cancelOutgoingUid(String toUid) async {
+    await _friendsSvc.cancelOutgoing(myUid: _myUid, toUid: toUid);
     if (!mounted) return;
-    setState(() => _stateCache[other.uid] = FriendshipState.none);
+    setState(() => _stateCache[toUid] = FriendshipState.none);
   }
 
   Future<void> _accept(UserModel other) async {
@@ -232,6 +232,22 @@ class _FriendsSearchPageState extends State<FriendsSearchPage>
       if (!mounted) return;
       setState(() => _stateCache[other.uid] = FriendshipState.friends);
     } catch (_) {}
+  }
+
+  Future<void> _acceptIncoming(FriendRequest request) async {
+    try {
+      await _friendsSvc.acceptRequest(myUid: _myUid, fromUid: request.fromUid);
+      if (!mounted) return;
+      setState(() => _stateCache[request.fromUid] = FriendshipState.friends);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Теперь вы друзья, чат уже доступен')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Не удалось принять заявку: $e')),
+      );
+    }
   }
 
   @override
@@ -299,8 +315,8 @@ class _FriendsSearchPageState extends State<FriendsSearchPage>
                   borderRadius: BorderRadius.circular(14),
                   borderSide: BorderSide.none,
                 ),
-                contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 12, vertical: 14),
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
               ),
             ),
           ),
@@ -365,32 +381,73 @@ class _FriendsSearchPageState extends State<FriendsSearchPage>
     return StreamBuilder<List<FriendRequest>>(
       stream: _friendsSvc.watchIncoming(_myUid),
       builder: (context, snap) {
-        if (snap.connectionState == ConnectionState.waiting) {
-          return Center(
-            child: CircularProgressIndicator(color: scheme.primary),
-          );
-        }
-        final reqs = snap.data ?? const [];
-        if (reqs.isEmpty) {
-          return _emptyState(
-            scheme,
-            icon: Icons.inbox_outlined,
-            title: 'Нет входящих',
-            subtitle: 'Здесь появятся заявки в друзья от других пользователей.',
-          );
-        }
-        return ListView.separated(
-          padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
-          itemCount: reqs.length,
-          separatorBuilder: (_, __) => const SizedBox(height: 8),
-          itemBuilder: (context, i) {
-            final r = reqs[i];
-            return _IncomingRequestTile(
-              request: r,
-              onAccept: () =>
-                  _friendsSvc.acceptRequest(myUid: _myUid, fromUid: r.fromUid),
-              onDecline: () =>
-                  _friendsSvc.declineRequest(myUid: _myUid, fromUid: r.fromUid),
+        return StreamBuilder<List<FriendRequest>>(
+          stream: _friendsSvc.watchOutgoing(_myUid),
+          builder: (context, outgoingSnap) {
+            final waiting = snap.connectionState == ConnectionState.waiting &&
+                outgoingSnap.connectionState == ConnectionState.waiting;
+            if (waiting) {
+              return Center(
+                child: CircularProgressIndicator(color: scheme.primary),
+              );
+            }
+            if (snap.hasError || outgoingSnap.hasError) {
+              return _emptyState(
+                scheme,
+                icon: Icons.error_outline_rounded,
+                title: 'Не удалось загрузить заявки',
+                subtitle: 'Проверьте соединение и попробуйте ещё раз.',
+              );
+            }
+
+            final incoming = snap.data ?? const <FriendRequest>[];
+            final outgoing = outgoingSnap.data ?? const <FriendRequest>[];
+            if (incoming.isEmpty && outgoing.isEmpty) {
+              return _emptyState(
+                scheme,
+                icon: Icons.inbox_outlined,
+                title: 'Заявок пока нет',
+                subtitle:
+                    'Входящие и отправленные заявки будут появляться здесь сразу после действия.',
+              );
+            }
+
+            return ListView(
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
+              children: [
+                if (incoming.isNotEmpty) ...[
+                  _RequestsSectionTitle(
+                    title: 'Входящие',
+                    count: incoming.length,
+                  ),
+                  const SizedBox(height: 8),
+                  for (final r in incoming) ...[
+                    _IncomingRequestTile(
+                      request: r,
+                      onAccept: () => _acceptIncoming(r),
+                      onDecline: () => _friendsSvc.declineRequest(
+                        myUid: _myUid,
+                        fromUid: r.fromUid,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+                ],
+                if (outgoing.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  _RequestsSectionTitle(
+                    title: 'Отправленные',
+                    count: outgoing.length,
+                  ),
+                  const SizedBox(height: 8),
+                  _OutgoingRequestsList(
+                    requests: outgoing,
+                    fetchUsers: _friendsSvc.fetchFriends,
+                    onOpenProfile: _openProfile,
+                    onCancel: _cancelOutgoingUid,
+                  ),
+                ],
+              ],
             );
           },
         );
@@ -404,7 +461,8 @@ class _FriendsSearchPageState extends State<FriendsSearchPage>
       stream: _friendsSvc.watchFriendUids(_myUid),
       builder: (context, snap) {
         if (snap.connectionState == ConnectionState.waiting) {
-          return Center(child: CircularProgressIndicator(color: scheme.primary));
+          return Center(
+              child: CircularProgressIndicator(color: scheme.primary));
         }
         final uids = snap.data ?? const [];
         if (uids.isEmpty) {
@@ -479,8 +537,7 @@ class _FriendsSearchPageState extends State<FriendsSearchPage>
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        shape:
-            RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
         title: const Text('Удалить из друзей?'),
         content: Text(
           '${other.name ?? '@${other.usernameLower ?? ''}'} больше не будет в вашем списке. Вы сможете снова отправить заявку позже.',
@@ -664,8 +721,11 @@ class _UserResultTile extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              _ActionButton(state: state,
-                  onAdd: onAdd, onCancel: onCancel, onAccept: onAccept),
+              _ActionButton(
+                  state: state,
+                  onAdd: onAdd,
+                  onCancel: onCancel,
+                  onAccept: onAccept),
             ],
           ),
         ),
@@ -754,8 +814,7 @@ class _ActionButton extends StatelessWidget {
           style: ElevatedButton.styleFrom(
             backgroundColor: scheme.primary,
             foregroundColor: scheme.onPrimary,
-            padding:
-                const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             elevation: 0,
             minimumSize: Size.zero,
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -975,8 +1034,7 @@ class _IncomingRequestTile extends StatelessWidget {
             style: ElevatedButton.styleFrom(
               backgroundColor: scheme.primary,
               foregroundColor: scheme.onPrimary,
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
               elevation: 0,
               minimumSize: Size.zero,
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -993,6 +1051,203 @@ class _IncomingRequestTile extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _RequestsSectionTitle extends StatelessWidget {
+  const _RequestsSectionTitle({
+    required this.title,
+    required this.count,
+  });
+
+  final String title;
+  final int count;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: Row(
+        children: [
+          Text(
+            title,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: scheme.onSurface.withOpacity(0.72),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+            decoration: BoxDecoration(
+              color: scheme.primary.withOpacity(0.1),
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(
+              '$count',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+                color: scheme.primary,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _OutgoingRequestsList extends StatelessWidget {
+  const _OutgoingRequestsList({
+    required this.requests,
+    required this.fetchUsers,
+    required this.onOpenProfile,
+    required this.onCancel,
+  });
+
+  final List<FriendRequest> requests;
+  final Future<List<UserModel>> Function(List<String> uids) fetchUsers;
+  final void Function(UserModel user) onOpenProfile;
+  final Future<void> Function(String uid) onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    final uids = requests.map((r) => r.toUid).where((uid) => uid.isNotEmpty);
+    return FutureBuilder<List<UserModel>>(
+      future: fetchUsers(uids.toList()),
+      builder: (context, snap) {
+        final users = {
+          for (final u in snap.data ?? const <UserModel>[]) u.uid: u,
+        };
+        return Column(
+          children: [
+            for (final request in requests) ...[
+              _OutgoingRequestTile(
+                request: request,
+                user: users[request.toUid],
+                loadingUser: snap.connectionState == ConnectionState.waiting,
+                onOpenProfile: () {
+                  final user = users[request.toUid];
+                  if (user != null) onOpenProfile(user);
+                },
+                onCancel: () => onCancel(request.toUid),
+              ),
+              const SizedBox(height: 8),
+            ],
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _OutgoingRequestTile extends StatelessWidget {
+  const _OutgoingRequestTile({
+    required this.request,
+    required this.user,
+    required this.loadingUser,
+    required this.onOpenProfile,
+    required this.onCancel,
+  });
+
+  final FriendRequest request;
+  final UserModel? user;
+  final bool loadingUser;
+  final VoidCallback onOpenProfile;
+  final Future<void> Function() onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final username = user?.username ?? user?.usernameLower ?? '';
+    final title = loadingUser
+        ? 'Загрузка...'
+        : user?.name?.isNotEmpty == true
+            ? user!.name!
+            : username.isNotEmpty
+                ? '@$username'
+                : 'Пользователь';
+
+    return Material(
+      color: scheme.surfaceContainerHighest,
+      borderRadius: BorderRadius.circular(14),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: user == null ? null : onOpenProfile,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+          child: Row(
+            children: [
+              _SafeAvatar(
+                url: user?.avatarUrl,
+                radius: 24,
+                bg: scheme.primary.withOpacity(0.12),
+                fg: scheme.primary,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: scheme.onSurface,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      username.isNotEmpty
+                          ? '@$username'
+                          : 'ID ${request.toUid.length > 8 ? request.toUid.substring(0, 8) : request.toUid}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: scheme.onSurface.withOpacity(0.55),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                decoration: BoxDecoration(
+                  color: scheme.primary.withOpacity(0.1),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  'Ждём',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: scheme.primary,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              IconButton(
+                tooltip: 'Отменить заявку',
+                onPressed: onCancel,
+                icon: Icon(
+                  Icons.close_rounded,
+                  color: scheme.onSurface.withOpacity(0.55),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
