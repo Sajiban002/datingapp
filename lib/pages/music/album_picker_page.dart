@@ -1,7 +1,6 @@
 
 import 'dart:async';
 
-import 'package:dating_app/config/lastfm_config.dart';
 import 'package:dating_app/models/user_model.dart';
 import 'package:dating_app/services/lastfm_service.dart';
 import 'package:dating_app/theme/app_colors.dart';
@@ -86,7 +85,6 @@ class _AlbumPickerPageState extends State<AlbumPickerPage> {
       body: Column(
         children: [
           _buildSearchField(),
-          if (!LastfmConfig.hasKey) _buildKeyHint(),
           Expanded(child: _buildResults()),
         ],
       ),
@@ -127,37 +125,6 @@ class _AlbumPickerPageState extends State<AlbumPickerPage> {
           contentPadding: const EdgeInsets.symmetric(
               horizontal: 12, vertical: 14),
         ),
-      ),
-    );
-  }
-
-  Widget _buildKeyHint() {
-    return Container(
-      margin: const EdgeInsets.fromLTRB(14, 4, 14, 4),
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: AppColors.warning.withOpacity(0.1),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: AppColors.warning.withOpacity(0.3)),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Icon(Icons.info_outline_rounded,
-              size: 18, color: AppColors.warning),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              'Пока работает демо-режим. Чтобы искать реальные альбомы, '
-              'вставь API-ключ Last.fm в файл lib/config/lastfm_config.dart.',
-              style: TextStyle(
-                fontSize: 12,
-                color: Theme.of(context).colorScheme.onSurface.withOpacity(0.65),
-                height: 1.35,
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }

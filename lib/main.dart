@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dating_app/pages/auth_wrapper.dart';
 import 'package:dating_app/pages/onboarding_intro_page.dart';
 import 'package:dating_app/firebase_options.dart';
+import 'package:dating_app/services/in_app_banner_service.dart';
 import 'package:dating_app/theme/app_theme.dart';
 import 'package:dating_app/theme/theme_controller.dart';
 import 'package:dating_app/theme/theme_reveal_scope.dart';
@@ -39,6 +40,7 @@ class SparkApp extends StatelessWidget {
         return MaterialApp(
           title: 'Spark',
           debugShowCheckedModeBanner: false,
+          navigatorKey: InAppBanner.navigatorKey,
           theme: AppTheme.light(),
           darkTheme: AppTheme.dark(),
           themeMode: themeController.mode,

@@ -10,6 +10,7 @@ import 'package:dating_app/pages/call_page.dart';
 import 'package:dating_app/services/call_service.dart';
 import 'package:dating_app/services/firestore_service.dart';
 import 'package:dating_app/services/moderation_service.dart';
+import 'package:dating_app/services/mute_service.dart';
 import 'package:dating_app/services/chat_photo_service.dart';
 import 'package:dating_app/services/image_picker_service.dart';
 import 'package:dating_app/services/privacy_service.dart';
@@ -47,6 +48,11 @@ class ChatPage extends StatefulWidget {
   final String otherUserName;
   final String otherUserAvatar;
 
+  /// The chatId currently visible on screen, or `null` if none. Used by
+  /// `MainNavigationPage` to suppress the in-app banner for the chat you're
+  /// already looking at.
+  static String? visibleChatId;
+
   @override
   State<ChatPage> createState() => _ChatPageState();
 }
@@ -56,6 +62,7 @@ class _ChatPageState extends State<ChatPage> {
   final _voiceService = VoiceMessageService();
   final _callService = CallService();
   final _moderationService = ModerationService();
+  final _muteService = MuteService();
   final _privacyService = PrivacyService();
   final _messageController = TextEditingController();
   final _scrollController = ScrollController();
@@ -66,13 +73,16 @@ class _ChatPageState extends State<ChatPage> {
   bool _startingCall = false;
   bool _meVerified = false;
   bool _isBlocked = false;
+  bool _isMuted = false;
   StreamSubscription<Set<String>>? _hiddenSub;
+  StreamSubscription<bool>? _muteSub;
 
   String _themeId = 'default';
 
   @override
   void initState() {
     super.initState();
+    ChatPage.visibleChatId = widget.chatId;
     _firestoreService.markMessagesAsRead(widget.chatId, _currentUserId);
     _loadMyTheme();
     _loadMyVerification();
@@ -82,6 +92,34 @@ class _ChatPageState extends State<ChatPage> {
       if (!mounted) return;
       setState(() => _isBlocked = set.contains(widget.otherUserId));
     });
+    _muteSub = _muteService
+        .watchMuted(myUid: _currentUserId, otherUid: widget.otherUserId)
+        .listen((muted) {
+      if (!mounted) return;
+      setState(() => _isMuted = muted);
+    });
+  }
+
+  Future<void> _toggleMute() async {
+    try {
+      if (_isMuted) {
+        await _muteService.unmute(
+            myUid: _currentUserId, otherUid: widget.otherUserId);
+      } else {
+        await _muteService.mute(
+            myUid: _currentUserId, otherUid: widget.otherUserId);
+      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(_isMuted
+              ? 'Уведомления включены'
+              : 'Уведомления отключены'),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 1),
+        ),
+      );
+    } catch (_) {}
   }
 
   Future<void> _loadMyVerification() async {
@@ -132,7 +170,11 @@ class _ChatPageState extends State<ChatPage> {
 
   @override
   void dispose() {
+    if (ChatPage.visibleChatId == widget.chatId) {
+      ChatPage.visibleChatId = null;
+    }
     _hiddenSub?.cancel();
+    _muteSub?.cancel();
     _messageController.dispose();
     _scrollController.dispose();
     _voiceService.dispose();
@@ -839,15 +881,29 @@ class _ChatPageState extends State<ChatPage> {
           ),
           const SizedBox(width: 10),
           Expanded(
-            child: Text(
-              widget.otherUserName,
-              style: GoogleFonts.poppins(
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
-                color: theme.textColor,
-              ),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+            child: Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    widget.otherUserName,
+                    style: GoogleFonts.poppins(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: theme.textColor,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                if (_isMuted) ...[
+                  const SizedBox(width: 6),
+                  Icon(
+                    Icons.notifications_off_rounded,
+                    size: 15,
+                    color: theme.subtleText,
+                  ),
+                ],
+              ],
             ),
           ),
         ],
@@ -876,6 +932,9 @@ class _ChatPageState extends State<ChatPage> {
               case 'theme':
                 _openThemePicker();
                 break;
+              case 'mute':
+                _toggleMute();
+                break;
               case 'report':
                 _reportFromChat();
                 break;
@@ -884,8 +943,8 @@ class _ChatPageState extends State<ChatPage> {
                 break;
             }
           },
-          itemBuilder: (_) => const [
-            PopupMenuItem(
+          itemBuilder: (_) => [
+            const PopupMenuItem(
               value: 'theme',
               child: Row(
                 children: [
@@ -896,6 +955,23 @@ class _ChatPageState extends State<ChatPage> {
               ),
             ),
             PopupMenuItem(
+              value: 'mute',
+              child: Row(
+                children: [
+                  Icon(
+                    _isMuted
+                        ? Icons.notifications_active_outlined
+                        : Icons.notifications_off_outlined,
+                    size: 20,
+                  ),
+                  const SizedBox(width: 10),
+                  Text(_isMuted
+                      ? 'Включить уведомления'
+                      : 'Не беспокоить'),
+                ],
+              ),
+            ),
+            const PopupMenuItem(
               value: 'report',
               child: Row(
                 children: [
@@ -905,7 +981,7 @@ class _ChatPageState extends State<ChatPage> {
                 ],
               ),
             ),
-            PopupMenuItem(
+            const PopupMenuItem(
               value: 'block',
               child: Row(
                 children: [
@@ -1199,6 +1275,9 @@ class _ChatPageState extends State<ChatPage> {
                 minLines: 1,
                 textAlignVertical: TextAlignVertical.center,
                 textCapitalization: TextCapitalization.sentences,
+                inputFormatters: [
+                  LengthLimitingTextInputFormatter(2000),
+                ],
                 style: GoogleFonts.poppins(
                   fontSize: 14.5,
                   color: theme.textColor,
@@ -1209,6 +1288,7 @@ class _ChatPageState extends State<ChatPage> {
                   filled: true,
                   fillColor: theme.surfaceCard,
                   hintText: 'Сообщение…',
+                  counterText: '',
                   hintStyle: GoogleFonts.poppins(
                     fontSize: 14.5,
                     color: theme.subtleText,
@@ -1326,6 +1406,8 @@ class _MessageBubbleState extends State<_MessageBubble> {
   final _bubbleKey = GlobalKey();
   bool _pressed = false;
 
+  static const int _snapshotMaxChars = 220;
+
   void _handleLongPress() {
     final cb = widget.onLongPress;
     if (cb == null) return;
@@ -1339,8 +1421,18 @@ class _MessageBubbleState extends State<_MessageBubble> {
   }
 
   Widget _buildSnapshotBubble() {
-    return _MessageBubble(
-      message: widget.message,
+    final m = widget.message;
+    MessageModel snapMessage = m;
+    if (m.text.length > _snapshotMaxChars &&
+        !m.isVoice &&
+        !m.isImage &&
+        !m.isSticker &&
+        !m.isVideoNote) {
+      final truncated = '${m.text.substring(0, _snapshotMaxChars).trimRight()}…';
+      snapMessage = m.copyWithText(truncated);
+    }
+    return _SnapshotBubble(
+      message: snapMessage,
       isMe: widget.isMe,
       theme: widget.theme,
       groupTop: widget.groupTop,
@@ -1391,17 +1483,18 @@ class _MessageBubbleState extends State<_MessageBubble> {
               curve: Curves.easeOut,
               alignment:
                   isMe ? Alignment.centerRight : Alignment.centerLeft,
-              child: Container(
-                key: _bubbleKey,
-                child: Column(
+              child: Column(
                 crossAxisAlignment:
                     isMe ? CrossAxisAlignment.end : CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  _bubbleContent(
-                    bubbleColor: bubbleColor,
-                    radius: radius,
-                    textColor: textColor,
+                  Container(
+                    key: _bubbleKey,
+                    child: _bubbleContent(
+                      bubbleColor: bubbleColor,
+                      radius: radius,
+                      textColor: textColor,
+                    ),
                   ),
               if (!groupBottom)
                 Padding(
@@ -1432,7 +1525,6 @@ class _MessageBubbleState extends State<_MessageBubble> {
                   ),
                 ),
                 ],
-                ),
               ),
             ),
           ),
@@ -1511,4 +1603,109 @@ class _MessageBubbleState extends State<_MessageBubble> {
                   height: 200,
                   color: theme.otherBubble,
                   alignment: Alignment.center,
-  
+                  child: const CircularProgressIndicator(strokeWidth: 2),
+                ),
+        ),
+      );
+    }
+    if (message.isVoice) {
+      return VoicePlayerBubble(
+        url: message.voiceUrl!,
+        durationMs: message.voiceDurationMs ?? 0,
+      );
+    }
+    // Plain text bubble
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: bubbleColor,
+        borderRadius: radius,
+      ),
+      child: Text(
+        message.text,
+        style: GoogleFonts.poppins(
+          fontSize: 14,
+          color: textColor,
+          height: 1.4,
+        ),
+      ),
+    );
+  }
+}
+
+class _MiniAvatar extends StatelessWidget {
+  const _MiniAvatar({
+    required this.url,
+    required this.name,
+    required this.size,
+  });
+
+  final String url;
+  final String name;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final initials = name.isNotEmpty ? name[0].toUpperCase() : '?';
+    return CircleAvatar(
+      radius: size / 2,
+      backgroundColor: AppColors.brand.withOpacity(0.2),
+      backgroundImage: url.isNotEmpty ? NetworkImage(url) : null,
+      child: url.isEmpty
+          ? Text(
+              initials,
+              style: TextStyle(
+                fontSize: size * 0.4,
+                fontWeight: FontWeight.w700,
+                color: AppColors.brand,
+              ),
+            )
+          : null,
+    );
+  }
+}
+
+/// Lightweight, non-interactive copy of a [_MessageBubble] used inside the
+/// long-press actions overlay. Text is already truncated by the caller, but we
+/// also enforce a hard maxHeight so very tall media never fills the screen.
+class _SnapshotBubble extends StatelessWidget {
+  const _SnapshotBubble({
+    required this.message,
+    required this.isMe,
+    required this.theme,
+    required this.groupTop,
+    required this.groupBottom,
+  });
+
+  final MessageModel message;
+  final bool isMe;
+  final RoomTheme theme;
+  final bool groupTop;
+  final bool groupBottom;
+
+  @override
+  Widget build(BuildContext context) {
+    final maxH = MediaQuery.of(context).size.height * 0.42;
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: maxH),
+      child: ClipRect(
+        child: _MessageBubble(
+          message: message,
+          isMe: isMe,
+          theme: theme,
+          groupTop: groupTop,
+          groupBottom: groupBottom,
+        ),
+      ),
+    );
+  }
+}
+
+class _MessageEntry extends StatelessWidget {
+  const _MessageEntry({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => child;
+}
+            

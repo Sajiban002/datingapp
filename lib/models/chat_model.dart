@@ -90,6 +90,22 @@ class MessageModel {
     this.deleted = false,
   });
 
+  MessageModel copyWithText(String newText) => MessageModel(
+        id: id,
+        senderId: senderId,
+        text: newText,
+        timestamp: timestamp,
+        isRead: isRead,
+        imageUrl: imageUrl,
+        voiceUrl: voiceUrl,
+        voiceDurationMs: voiceDurationMs,
+        stickerUrl: stickerUrl,
+        videoNoteUrl: videoNoteUrl,
+        videoNoteDurationMs: videoNoteDurationMs,
+        videoNoteThumbUrl: videoNoteThumbUrl,
+        deleted: deleted,
+      );
+
   bool get isVoice =>
       !deleted && voiceUrl != null && voiceUrl!.isNotEmpty;
   bool get isSticker =>

@@ -69,8 +69,9 @@ class _StickerPickerSheetState extends State<_StickerPickerSheet>
               controller: _tab,
               isScrollable: true,
               padding: EdgeInsets.zero,
+              tabAlignment: TabAlignment.start,
               labelPadding:
-                  const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
+                  const EdgeInsets.only(right: 18, top: 0, bottom: 0),
               indicatorSize: TabBarIndicatorSize.label,
               indicatorColor: scheme.primary,
               indicatorWeight: 2,

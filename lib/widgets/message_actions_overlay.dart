@@ -93,7 +93,12 @@ class _ActionsLayerState extends State<_ActionsLayer>
 
     const menuWidth = 220.0;
     final menuHeight = widget.actions.length * 46.0 + 8;
-    final scaledHeight = origin.height * 1.04;
+    // Cap the visible bubble height so very long messages or tall media never
+    // push the actions menu off-screen.
+    final maxBubbleHeight = size.height * 0.42;
+    final visibleHeight =
+        origin.height > maxBubbleHeight ? maxBubbleHeight : origin.height;
+    final scaledHeight = visibleHeight * 1.04;
 
     double menuLeft = widget.isMe
         ? origin.right - menuWidth
@@ -101,11 +106,11 @@ class _ActionsLayerState extends State<_ActionsLayer>
     menuLeft = menuLeft.clamp(12.0, size.width - menuWidth - 12);
 
     double bubbleTop = origin.top;
-    double menuTop = origin.bottom + 8;
+    double menuTop = bubbleTop + scaledHeight + 8;
 
     final totalNeeded =
         scaledHeight + 8 + menuHeight + 24 + MediaQuery.of(context).padding.bottom;
-    if (origin.top + totalNeeded > size.height) {
+    if (bubbleTop + totalNeeded > size.height) {
       bubbleTop = size.height - totalNeeded;
       if (bubbleTop < MediaQuery.of(context).padding.top + 12) {
         bubbleTop = MediaQuery.of(context).padding.top + 12;

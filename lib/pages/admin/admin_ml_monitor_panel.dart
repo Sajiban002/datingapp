@@ -1105,4 +1105,63 @@ class _HistoryAvatar extends StatelessWidget {
       decoration: BoxDecoration(
         color: _Term.bg,
         borderRadius: BorderRadius.circular(4),
-        border: Border.all(color: _Term.bor
+        border: Border.all(color: _Term.border),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: url != null
+          ? Image.network(url!, fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) =>
+                  const Icon(Icons.person_rounded, color: _Term.muted, size: 22))
+          : const Icon(Icons.person_rounded, color: _Term.muted, size: 22),
+    );
+  }
+}
+
+class _LogEntry {
+  final String time;
+  final String level;
+  final String msg;
+  const _LogEntry(this.time, this.level, this.msg);
+}
+
+class _UserNameLine extends StatefulWidget {
+  const _UserNameLine({required this.userId});
+  final String userId;
+
+  @override
+  State<_UserNameLine> createState() => _UserNameLineState();
+}
+
+class _UserNameLineState extends State<_UserNameLine> {
+  String? _name;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final snap = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(widget.userId)
+          .get();
+      final n = snap.data()?['name'] as String?;
+      if (mounted && n != null) setState(() => _name = n);
+    } catch (_) {}
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      _name ?? widget.userId,
+      style: const TextStyle(
+        fontFamily: _Term.mono,
+        fontSize: 12,
+        fontWeight: FontWeight.w700,
+        color: _Term.text,
+      ),
+    );
+  }
+}

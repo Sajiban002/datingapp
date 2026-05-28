@@ -39,20 +39,38 @@ class _AuthGate extends StatelessWidget {
   const _AuthGate({super.key, required this.uid});
   final String uid;
 
+  /// Admin accounts have no presence in the normal app: the legacy `users/{uid}`
+  /// document (if any) is wiped on every admin login so they never appear in
+  /// the swipe feed, search, or chat lists. There's no toggle — admin = admin.
+  Future<bool> _resolveAndCleanAdmin() async {
+    final db = FirebaseFirestore.instance;
+    final adminDoc = await db.collection('admins').doc(uid).get();
+    final isAdmin = adminDoc.exists;
+    if (isAdmin) {
+      try {
+        final userDoc = await db.collection('users').doc(uid).get();
+        if (userDoc.exists) {
+          await db.collection('users').doc(uid).delete();
+        }
+      } catch (_) {
+        // Best-effort: even if cleanup fails we still route to AdminShell.
+      }
+    }
+    return isAdmin;
+  }
+
   @override
   Widget build(BuildContext context) {
-    
-    return FutureBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-      future: FirebaseFirestore.instance.collection('admins').doc(uid).get(),
+    return FutureBuilder<bool>(
+      future: _resolveAndCleanAdmin(),
       builder: (context, adminSnap) {
         if (adminSnap.connectionState == ConnectionState.waiting) {
           return const _LoadingScreen();
         }
 
-        final isAdmin = adminSnap.data?.exists == true;
+        final isAdmin = adminSnap.data == true;
         if (isAdmin) return const AdminShell();
 
-        
         return _UserGate(uid: uid);
       },
     );
@@ -91,7 +109,7 @@ class _UserGate extends StatelessWidget {
             bannedUntil != null && bannedUntil.isAfter(DateTime.now());
         if (isBanned) {
           return _BannedScreen(
-            until: bannedUntil!,
+            until: bannedUntil,
             reason: data['banReason'] as String?,
           );
         }
@@ -183,4 +201,42 @@ class _BannedScreen extends StatelessWidget {
               Text(
                 'Аккаунт заблокирован',
                 textAlign: TextAlign.center,
-                st
+                style: TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w700,
+                  color: scheme.onSurface,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'Ещё $hours ч. $minutes мин.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 15,
+                  color: scheme.onSurface.withOpacity(0.7),
+                ),
+              ),
+              if (reason != null && reason!.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(
+                  'Причина: $reason',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 13, color: scheme.error),
+                ),
+              ],
+              const SizedBox(height: 24),
+              ElevatedButton(
+                onPressed: () => FirebaseAuth.instance.signOut(),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: scheme.error,
+                  foregroundColor: Colors.white,
+                ),
+                child: const Text('Выйти из аккаунта'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

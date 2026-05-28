@@ -356,6 +356,23 @@ class FirestoreService {
           'status': 'pending',
           'timestamp': FieldValue.serverTimestamp(),
         });
+
+        // Drop a notification doc so the receiver gets a top banner.
+        try {
+          final sender = await getUserProfile(senderId);
+          await _db.collection('notifications').add({
+            'userId': receiverId,
+            'kind': 'like_received',
+            'fromUid': senderId,
+            'title': sender?.name ?? 'Кто-то лайкнул вас',
+            'body': 'Поставил(а) вам лайк — посмотрите анкету',
+            'read': false,
+            'createdAt': FieldValue.serverTimestamp(),
+          });
+        } catch (_) {
+          // Best-effort — like itself succeeded.
+        }
+
         AppLogger.i(_tag, 'sendLikeRequest: $senderId → $receiverId');
       } else {
         AppLogger.w(_tag, 'sendLikeRequest: уже существует');
@@ -782,4 +799,14 @@ class FirestoreService {
           .toList();
     } catch (e, st) {
       AppLogger.e(_tag, 'getAllUsersWithLocation failed',
-          error: e, stackTrace: 
+          error: e, stackTrace: st);
+      return <UserModel>[];
+    }
+  }
+}
+
+class NearbyProfile {
+  final UserModel user;
+  final double distanceKm;
+  const NearbyProfile({required this.user, required this.distanceKm});
+}

@@ -175,6 +175,8 @@ class _MyProfilePageState extends State<MyProfilePage> {
         final image = await _imagePickerService.pickAndCrop(
           context: context,
           source: source,
+          // Default to fully manual freeform crop with the grid handles —
+          // pre-baked aspect templates are still accessible from the chip row.
           shape: CropShape.free,
           allowShapeChange: true,
           title: 'Фото в альбом',
@@ -1306,7 +1308,7 @@ class _MyProfilePageState extends State<MyProfilePage> {
         ),
         const SizedBox(height: 6),
         Text(
-          'Альбомы из Last.fm. Подскажет людям, подходят ли вы по вкусу.',
+          'Любимые альбомы. Подскажет людям, подходят ли вы по вкусу.',
           style: TextStyle(
             fontSize: 12.5,
             color: muted,
@@ -1638,4 +1640,11 @@ class _ProfileTabBar extends StatelessWidget implements PreferredSizeWidget {
         labelStyle:
             const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
         tabs: const [
-        
+          Tab(text: 'Обо мне'),
+          Tab(text: 'Фото'),
+          Tab(text: 'Музыка'),
+        ],
+      ),
+    );
+  }
+}

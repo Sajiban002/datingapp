@@ -3,13 +3,19 @@ import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dating_app/models/call_model.dart';
+import 'package:dating_app/models/chat_model.dart';
 import 'package:dating_app/pages/call_page.dart';
 import 'package:dating_app/pages/chat_list_page.dart';
+import 'package:dating_app/pages/chat_page.dart';
 import 'package:dating_app/pages/home_page.dart';
 import 'package:dating_app/pages/mapbox_map_page.dart';
 import 'package:dating_app/pages/my_profile_page.dart';
 import 'package:dating_app/pages/rooms/rooms_list_page.dart';
+import 'package:dating_app/pages/user_info_page.dart';
 import 'package:dating_app/services/call_service.dart';
+import 'package:dating_app/services/firestore_service.dart';
+import 'package:dating_app/services/in_app_banner_service.dart';
+import 'package:dating_app/services/mute_service.dart';
 import 'package:dating_app/theme/app_colors.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/cupertino.dart';
@@ -26,12 +32,19 @@ class _MainNavigationPageState extends State<MainNavigationPage> {
   int _selectedIndex = 0;
   StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _notifSub;
   StreamSubscription<List<CallModel>>? _incomingCallSub;
+  StreamSubscription<List<ChatModel>>? _chatsSub;
+  StreamSubscription<Set<String>>? _mutedSub;
   final Set<String> _shownNotifIds = <String>{};
   final Set<String> _handledCallIds = <String>{};
+  final Map<String, Timestamp> _lastSeenChat = <String, Timestamp>{};
+  Set<String> _mutedUids = <String>{};
   bool _firstBatch = true;
   bool _callPageOpen = false;
+  bool _firstChatsBatch = true;
 
   final CallService _callService = CallService();
+  final FirestoreService _firestoreService = FirestoreService();
+  final MuteService _muteService = MuteService();
 
   
   
@@ -50,12 +63,15 @@ class _MainNavigationPageState extends State<MainNavigationPage> {
     super.initState();
     _listenNotifications();
     _listenIncomingCalls();
+    _listenChatsForBanners();
   }
 
   @override
   void dispose() {
     _notifSub?.cancel();
     _incomingCallSub?.cancel();
+    _chatsSub?.cancel();
+    _mutedSub?.cancel();
     _callService.dispose();
     _mapTabActive.dispose();
     super.dispose();
@@ -137,83 +153,136 @@ class _MainNavigationPageState extends State<MainNavigationPage> {
     final kind = data['kind'] as String? ?? '';
     final title = data['title'] as String? ?? 'Уведомление';
     final body = data['body'] as String? ?? '';
+    final fromUid = data['fromUid'] as String?;
 
     Color color;
     IconData icon;
-    if (kind == 'verification_approved') {
-      color = AppColors.success;
-      icon = Icons.verified_rounded;
-    } else if (kind == 'verification_rejected') {
-      color = AppColors.error;
-      icon = Icons.cancel_outlined;
-    } else if (kind == 'friend_request_accepted') {
-      color = AppColors.brand;
-      icon = Icons.people_alt_rounded;
-    } else {
-      color = AppColors.info;
-      icon = Icons.notifications_active_rounded;
+    VoidCallback? onTap;
+
+    switch (kind) {
+      case 'verification_approved':
+        color = AppColors.success;
+        icon = Icons.verified_rounded;
+        break;
+      case 'verification_rejected':
+        color = AppColors.error;
+        icon = Icons.cancel_outlined;
+        break;
+      case 'friend_request_accepted':
+        color = AppColors.brand;
+        icon = Icons.people_alt_rounded;
+        if (fromUid != null) onTap = () { _openUserProfile(fromUid); };
+        break;
+      case 'like_received':
+      case 'match':
+        color = AppColors.brand;
+        icon = Icons.favorite_rounded;
+        if (fromUid != null) onTap = () { _openUserProfile(fromUid); };
+        break;
+      default:
+        color = AppColors.info;
+        icon = Icons.notifications_active_rounded;
     }
 
-    final scheme = Theme.of(context).colorScheme;
-    final secondary = scheme.onSurface.withOpacity(0.65);
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        duration: const Duration(seconds: 5),
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: scheme.surface,
-        elevation: 4,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: BorderSide(color: color.withOpacity(0.3)),
-        ),
-        content: Row(
-          children: [
-            Container(
-              width: 36,
-              height: 36,
-              decoration: BoxDecoration(
-                color: color.withOpacity(0.12),
-                shape: BoxShape.circle,
-              ),
-              child: Icon(icon, color: color, size: 20),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: scheme.onSurface,
-                    ),
-                  ),
-                  if (body.isNotEmpty) ...[
-                    const SizedBox(height: 2),
-                    Text(
-                      body,
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        color: secondary,
-                        height: 1.35,
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
+    InAppBanner.show(BannerPayload(
+      throttleKey: 'notif:$kind:${fromUid ?? d.id}',
+      title: title,
+      body: body,
+      icon: icon,
+      accentColor: color,
+      onTap: onTap,
+    ));
 
     d.reference.update({'read': true}).catchError((_) {});
+  }
+
+  void _listenChatsForBanners() {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return;
+
+    _mutedSub = _muteService.watchMutedUids(uid).listen((s) {
+      _mutedUids = s;
+    });
+
+    _chatsSub = _firestoreService.getChatsStream(uid).listen((chats) {
+      if (_firstChatsBatch) {
+        _firstChatsBatch = false;
+        for (final c in chats) {
+          _lastSeenChat[c.id] = c.lastMessageTimestamp;
+        }
+        return;
+      }
+      for (final c in chats) {
+        final prev = _lastSeenChat[c.id];
+        _lastSeenChat[c.id] = c.lastMessageTimestamp;
+        if (prev == null) continue;
+        if (c.lastMessageTimestamp.compareTo(prev) <= 0) continue;
+
+        final otherUid = c.getOtherUserId(uid);
+        if (otherUid.isEmpty) continue;
+        if (_mutedUids.contains(otherUid)) continue;
+        if (_isViewingChat(c.id)) continue;
+        if ((c.unreadCount[uid] ?? 0) <= 0) continue;
+
+        final pData = c.participantsData;
+        String name = 'Новое сообщение';
+        String avatar = '';
+        if (pData != null) {
+          final raw = pData[otherUid];
+          if (raw is Map) {
+            name = (raw['name'] as String?) ?? name;
+            avatar = (raw['avatarUrl'] as String?) ?? '';
+          }
+        }
+
+        InAppBanner.show(BannerPayload(
+          throttleKey: 'chat:$otherUid',
+          title: name,
+          body: c.lastMessage,
+          avatarUrl: avatar,
+          icon: Icons.chat_bubble_rounded,
+          accentColor: AppColors.brand,
+          onTap: () => _openChatFromBanner(
+            chatId: c.id,
+            otherUid: otherUid,
+            name: name,
+            avatar: avatar,
+          ),
+        ));
+      }
+    }, onError: (_) {});
+  }
+
+  bool _isViewingChat(String chatId) => ChatPage.visibleChatId == chatId;
+
+  void _openChatFromBanner({
+    required String chatId,
+    required String otherUid,
+    required String name,
+    required String avatar,
+  }) {
+    final navState = InAppBanner.navigatorKey.currentState;
+    if (navState == null) return;
+    navState.push(MaterialPageRoute(
+      settings: RouteSettings(name: 'chat:$chatId'),
+      builder: (_) => ChatPage(
+        chatId: chatId,
+        otherUserId: otherUid,
+        otherUserName: name,
+        otherUserAvatar: avatar,
+      ),
+    ));
+  }
+
+  Future<void> _openUserProfile(String uid) async {
+    final navState = InAppBanner.navigatorKey.currentState;
+    if (navState == null) return;
+    final profile = await _firestoreService.getUserProfile(uid);
+    if (profile == null) return;
+    await navState.push(MaterialPageRoute(
+      settings: RouteSettings(name: 'profile:$uid'),
+      builder: (_) => UserInfoPage(user: profile),
+    ));
   }
 
   void _onItemTapped(int index) {
@@ -281,4 +350,19 @@ class _CustomBottomNavBar extends StatelessWidget {
           BottomNavigationBarItem(
             icon: Icon(CupertinoIcons.person),
             activeIcon: Icon(CupertinoIcons.person_fill),
-            label: 'Пр�
+            label: 'Профиль',
+          ),
+        ],
+        currentIndex: selectedIndex,
+        onTap: onItemTapped,
+        selectedItemColor: scheme.primary,
+        unselectedItemColor: scheme.onSurface.withOpacity(0.5),
+        showSelectedLabels: true,
+        showUnselectedLabels: true,
+        type: BottomNavigationBarType.fixed,
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+      ),
+    );
+  }
+}
