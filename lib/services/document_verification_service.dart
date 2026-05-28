@@ -1,3 +1,4 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
@@ -56,6 +57,21 @@ class DocumentVerificationService {
     await _faceDetector?.close();
     _recognizer = null;
     _faceDetector = null;
+  }
+
+  /// Проверяет, включена ли авто-проверка в админ-панели.
+  /// Если документа `settings/verification` нет — считаем включённой по умолчанию.
+  Future<bool> isMlEnabled() async {
+    try {
+      final doc = await FirebaseFirestore.instance
+          .collection('settings')
+          .doc('verification')
+          .get();
+      if (!doc.exists) return true;
+      return doc.data()?['mlEnabled'] as bool? ?? true;
+    } catch (_) {
+      return true;
+    }
   }
 
   Future<DocumentCheckResult> checkDocument({

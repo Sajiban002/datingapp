@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:dating_app/config/api_config.dart';
 import 'package:dating_app/pages/login_page.dart';
 import 'package:dating_app/pages/profile_setup_page.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -34,7 +35,8 @@ class _SignupPageState extends State<SignupPage> {
   bool _codeSent = false;
   bool _codeVerified = false;
 
-  static const String verificationServer = 'http://localhost:5000';
+  // URL Python-сервиса теперь берётся из ApiConfig (зависит от платформы).
+  // Чтобы поменять — отредактируйте lib/config/api_config.dart.
 
   @override
   void dispose() {
@@ -76,7 +78,7 @@ class _SignupPageState extends State<SignupPage> {
     setState(() => _isLoading = true);
     try {
       final response = await http.post(
-        Uri.parse('$verificationServer/api/send-verification-code'),
+        ApiConfig.sendCodeUri(),
         headers: {'Content-Type': 'application/json'},
         body: json.encode({'email': email}),
       );
@@ -106,7 +108,7 @@ class _SignupPageState extends State<SignupPage> {
     setState(() => _isLoading = true);
     try {
       final response = await http.post(
-        Uri.parse('$verificationServer/api/verify-code'),
+        ApiConfig.verifyCodeUri(),
         headers: {'Content-Type': 'application/json'},
         body: json.encode({'email': email, 'code': code}),
       );
@@ -231,10 +233,19 @@ class _SignupPageState extends State<SignupPage> {
           ),
           
           SafeArea(
-            child: Column(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                return SingleChildScrollView(
+                  physics: const ClampingScrollPhysics(),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: constraints.maxHeight,
+                    ),
+                    child: IntrinsicHeight(
+                      child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                
+
                 Padding(
                   padding: const EdgeInsets.fromLTRB(8, 10, 20, 0),
                   child: Row(
@@ -580,6 +591,11 @@ class _SignupPageState extends State<SignupPage> {
                 ),
               ],
             ),
+                      ),
+                    ),
+                  );
+                },
+              ),
           ),
         ],
       ),

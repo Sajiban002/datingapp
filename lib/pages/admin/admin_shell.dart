@@ -1,10 +1,9 @@
 
 
-import 'package:dating_app/pages/admin/admin_ml_monitor_panel.dart';
+import 'package:dating_app/pages/admin/admin_monitor_panel.dart';
 import 'package:dating_app/pages/admin/admin_reports_panel.dart';
 import 'package:dating_app/pages/admin/admin_users_panel.dart';
 import 'package:dating_app/pages/admin/admin_verification_panel.dart';
-import 'package:dating_app/pages/main_navigation_page.dart';
 import 'package:dating_app/theme/app_colors.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -48,8 +47,8 @@ class AdminShell extends StatelessWidget {
                     text: 'Пользователи',
                   ),
                   Tab(
-                    icon: Icon(Icons.smart_toy_rounded, size: 18),
-                    text: 'ML Мониторинг',
+                    icon: Icon(Icons.insights_rounded, size: 18),
+                    text: 'Мониторинг',
                   ),
                 ],
               ),
@@ -62,7 +61,7 @@ class AdminShell extends StatelessWidget {
                   AdminVerificationPanel(),
                   AdminReportsPanel(),
                   AdminUsersPanel(),
-                  AdminMlMonitorPanel(),
+                  AdminMonitorPanel(),
                 ],
               ),
             ),
@@ -130,31 +129,6 @@ class _AdminHeaderBar extends StatelessWidget {
               ),
               const SizedBox(width: 8),
             ],
-            if (compact)
-              IconButton(
-                tooltip: 'Открыть как пользователь',
-                visualDensity: VisualDensity.compact,
-                icon: const Icon(Icons.swap_horiz_rounded,
-                    color: AppColors.textPrimary, size: 20),
-                onPressed: () => _openAsUser(context),
-              )
-            else
-              TextButton.icon(
-                onPressed: () => _openAsUser(context),
-                icon: const Icon(Icons.swap_horiz_rounded, size: 16),
-                label: const Text(
-                  'Как пользователь',
-                  style:
-                      TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                ),
-                style: TextButton.styleFrom(
-                  foregroundColor: AppColors.textPrimary,
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 8, vertical: 6),
-                  minimumSize: const Size(0, 36),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-              ),
             IconButton(
               tooltip: 'Выйти',
               visualDensity: VisualDensity.compact,
@@ -165,37 +139,6 @@ class _AdminHeaderBar extends StatelessWidget {
           ],
         );
       }),
-    );
-  }
-
-  void _openAsUser(BuildContext context) {
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => const _AdminViewAsUserWrapper(),
-      ),
-    );
-  }
-}
-
-class _AdminViewAsUserWrapper extends StatelessWidget {
-  const _AdminViewAsUserWrapper();
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      body: const MainNavigationPage(),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => Navigator.of(context).pop(),
-        backgroundColor: AppColors.brand,
-        icon: const Icon(Icons.shield_rounded, color: Colors.white, size: 18),
-        label: const Text(
-          'Вернуться в Admin',
-          style: TextStyle(
-              color: Colors.white,
-              fontSize: 13,
-              fontWeight: FontWeight.w700),
-        ),
-      ),
     );
   }
 }

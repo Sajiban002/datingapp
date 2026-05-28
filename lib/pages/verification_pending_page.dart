@@ -7,6 +7,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dating_app/constants/colors.dart';
 import 'package:dating_app/pages/main_navigation_page.dart';
 import 'package:dating_app/pages/resubmit_verification_page.dart';
+import 'package:dating_app/services/verification_service.dart';
 
 class VerificationPendingPage extends StatefulWidget {
   const VerificationPendingPage({super.key});
@@ -20,6 +21,8 @@ class _VerificationPendingPageState extends State<VerificationPendingPage> with 
   late Animation<double> _pulseAnimation;
   bool _hasShownRejectionDialog = false;
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _statusSub;
+  Timer? _autoClaimTimer;
+  final _verificationService = VerificationService();
 
   @override
   void initState() {
@@ -28,16 +31,31 @@ class _VerificationPendingPageState extends State<VerificationPendingPage> with 
       vsync: this,
       duration: const Duration(seconds: 2),
     )..repeat(reverse: true);
-    
+
     _pulseAnimation = Tween<double>(begin: 0.95, end: 1.05).animate(
       CurvedAnimation(parent: _animationController, curve: Curves.easeInOut),
     );
-    
+
     _listenToVerificationStatus();
+    // Каждые 30 секунд проверяем, пора ли «закрыть» авто-заявку.
+    // Это исправляет зависание заявки в статусе autoPending,
+    // когда никто не дёргал claimAutoApproval после истечения 10 минут.
+    _autoClaimTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      _tryClaimAuto();
+    });
+    // Один раз сразу при открытии страницы.
+    Future.microtask(_tryClaimAuto);
+  }
+
+  Future<void> _tryClaimAuto() async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return;
+    await _verificationService.claimAutoApproval(uid);
   }
 
   @override
   void dispose() {
+    _autoClaimTimer?.cancel();
     _statusSub?.cancel();
     _animationController.dispose();
     super.dispose();

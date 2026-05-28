@@ -326,6 +326,27 @@ class _VerificationPageState extends State<VerificationPage> {
     if (_selfie == null || _document == null || _autoCheck == null) return;
     setState(() => _sending = true);
     try {
+      // Если админ отключил ML в панели — отправляем как ручную заявку,
+      // чтобы пользователь не висел в pending без результата.
+      final mlEnabled = await _docCheck.isMlEnabled();
+      if (!mlEnabled) {
+        await _service.submitRequest(
+          userId: _uid,
+          selfie: _selfie,
+          document: _document,
+        );
+        if (!mounted) return;
+        _toast('Авто-проверка временно отключена. '
+            'Заявка отправлена на ручную модерацию.');
+        setState(() {
+          _selfie = null;
+          _document = null;
+          _autoCheck = null;
+          _selfieFaces = null;
+        });
+        return;
+      }
+
       final passed = _autoCheck!.passed && (_selfieFaces ?? 0) == 1;
       await _service.submitAutoRequest(
         userId: _uid,

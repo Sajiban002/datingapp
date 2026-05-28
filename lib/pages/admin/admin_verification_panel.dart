@@ -379,6 +379,20 @@ class _AdminVerificationPanelState extends State<AdminVerificationPanel> {
                       fontSize: 12,
                     ),
                   ),
+                const SizedBox(width: 4),
+                IconButton(
+                  tooltip: 'Удалить заявку',
+                  visualDensity: VisualDensity.compact,
+                  padding: EdgeInsets.zero,
+                  constraints:
+                      const BoxConstraints(minWidth: 32, minHeight: 32),
+                  icon: const Icon(
+                    Icons.delete_outline_rounded,
+                    size: 18,
+                    color: AppColors.textMuted,
+                  ),
+                  onPressed: () => _confirmDeleteRequest(userId),
+                ),
               ],
             ),
             const SizedBox(height: 16),
@@ -573,6 +587,52 @@ class _AdminVerificationPanelState extends State<AdminVerificationPanel> {
     } catch (e, st) {
       AppLogger.e(_tag, 'approve failed', error: e, stackTrace: st);
       if (mounted) _toast('Ошибка: $e', color: AppColors.error);
+    }
+  }
+
+  Future<void> _confirmDeleteRequest(String userId) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+        ),
+        title: const Text(
+          'Удалить заявку?',
+          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+        ),
+        content: const Text(
+          'Заявка и её история будут полностью удалены. '
+          'Статус пользователя вернётся к «не подавал заявку».',
+          style: TextStyle(
+            fontSize: 13,
+            color: AppColors.textSecondary,
+            height: 1.4,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Отмена'),
+          ),
+          TextButton(
+            style: TextButton.styleFrom(foregroundColor: AppColors.error),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Удалить'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    try {
+      await _service.resetToNotSubmitted(userId);
+      if (!mounted) return;
+      _toast('Заявка удалена', color: AppColors.success);
+    } catch (e, st) {
+      AppLogger.e(_tag, 'delete failed', error: e, stackTrace: st);
+      if (mounted) _toast('Ошибка удаления: $e', color: AppColors.error);
     }
   }
 

@@ -109,10 +109,19 @@ class _LoginPageState extends State<LoginPage> {
           ),
           
           SafeArea(
-            child: Column(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                return SingleChildScrollView(
+                  physics: const ClampingScrollPhysics(),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: constraints.maxHeight,
+                    ),
+                    child: IntrinsicHeight(
+                      child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                
+
                 Padding(
                   padding: const EdgeInsets.fromLTRB(8, 10, 20, 0),
                   child: Row(
@@ -380,6 +389,11 @@ class _LoginPageState extends State<LoginPage> {
                 ),
               ],
             ),
+                      ),
+                    ),
+                  );
+                },
+              ),
           ),
         ],
       ),
