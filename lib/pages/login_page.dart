@@ -205,7 +205,7 @@ class _LoginPageState extends State<LoginPage> {
                             style: TextStyle(
                               color: Colors.white,
                               fontSize: 28,
-                              fontWeight: FontWeight.w800,
+                              fontWeight: FontWeight.w700,
                               letterSpacing: -0.5,
                               height: 1.15,
                             ),
@@ -269,8 +269,9 @@ class _LoginPageState extends State<LoginPage> {
                             ),
                             validator: (v) {
                               if (v == null || v.isEmpty) return 'Введите email';
-                              if (!v.contains('@'))
-                                return 'Введите корректный email';
+                              if (!v.contains('@')) {
+                                  return 'Введите корректный email';
+                                }
                               return null;
                             },
                           ),

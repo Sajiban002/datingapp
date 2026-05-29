@@ -40,7 +40,6 @@ class _MapPageState extends State<MapPage> with WidgetsBindingObserver {
   Set<Circle> _circles = {};
   List<UserModel> _visibleUsers = [];
 
-  bool? _appliedDark;
 
   final Map<String, BitmapDescriptor> _avatarMarkerCache = {};
   final Set<String> _avatarMarkerInFlight = {};
@@ -77,7 +76,6 @@ class _MapPageState extends State<MapPage> with WidgetsBindingObserver {
     try {
       final c = await _mapController.future;
       final dark = themeController.isDark;
-      _appliedDark = dark;
       await c.setMapStyle(mapStyleFor(isDark: dark));
     } catch (_) {
       if (!mounted) return;
@@ -382,7 +380,7 @@ class _MapPageState extends State<MapPage> with WidgetsBindingObserver {
     final canvas = Canvas(recorder);
     canvas.scale(dpr, dpr);
 
-    final center = const Offset(logical / 2, logical / 2);
+    const center = Offset(logical / 2, logical / 2);
     const double outerR = logical / 2 - 1;
     const double ringWidth = 4.0;
     const double innerR = outerR - ringWidth;

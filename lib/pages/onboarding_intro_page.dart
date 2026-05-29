@@ -276,7 +276,7 @@ class _SlideView extends StatelessWidget {
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontSize: isCompact ? 24 : 28,
-                    fontWeight: FontWeight.w800,
+                    fontWeight: FontWeight.w700,
                     color: Colors.white,
                     letterSpacing: -0.6,
                     height: 1.15,

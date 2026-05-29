@@ -1,6 +1,6 @@
 
 
-import 'package:dating_app/pages/admin/admin_monitor_panel.dart';
+import 'package:dating_app/pages/admin/admin_ml_monitor_panel.dart';
 import 'package:dating_app/pages/admin/admin_reports_panel.dart';
 import 'package:dating_app/pages/admin/admin_users_panel.dart';
 import 'package:dating_app/pages/admin/admin_verification_panel.dart';
@@ -61,7 +61,7 @@ class AdminShell extends StatelessWidget {
                   AdminVerificationPanel(),
                   AdminReportsPanel(),
                   AdminUsersPanel(),
-                  AdminMonitorPanel(),
+                  AdminMlMonitorPanel(),
                 ],
               ),
             ),

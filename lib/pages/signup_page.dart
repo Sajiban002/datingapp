@@ -336,7 +336,7 @@ class _SignupPageState extends State<SignupPage> {
                             style: TextStyle(
                               color: Colors.white,
                               fontSize: 28,
-                              fontWeight: FontWeight.w800,
+                              fontWeight: FontWeight.w700,
                               letterSpacing: -0.5,
                               height: 1.15,
                             ),
@@ -416,8 +416,9 @@ class _SignupPageState extends State<SignupPage> {
                             ),
                             validator: (v) {
                               if (v == null || v.isEmpty) return 'Введите email';
-                              if (!v.contains('@'))
-                                return 'Введите корректный email';
+                              if (!v.contains('@')) {
+                                  return 'Введите корректный email';
+                                }
                               return null;
                             },
                           ),
@@ -434,8 +435,9 @@ class _SignupPageState extends State<SignupPage> {
                                 Icons.security_outlined,
                               ).copyWith(counterText: ''),
                               validator: (v) {
-                                if (v == null || v.isEmpty)
-                                  return 'Введите код';
+                                if (v == null || v.isEmpty) {
+                                    return 'Введите код';
+                                  }
                                 if (v.length != 6) return 'Нужно 6 цифр';
                                 return null;
                               },
@@ -484,8 +486,9 @@ class _SignupPageState extends State<SignupPage> {
                                 ),
                               ),
                               validator: (v) {
-                                if (v == null || v.isEmpty)
-                                  return 'Введите пароль';
+                                if (v == null || v.isEmpty) {
+                                    return 'Введите пароль';
+                                  }
                                 if (v.length < 6) return 'Минимум 6 символов';
                                 return null;
                               },
@@ -513,10 +516,12 @@ class _SignupPageState extends State<SignupPage> {
                                 ),
                               ),
                               validator: (v) {
-                                if (v == null || v.isEmpty)
-                                  return 'Подтвердите пароль';
-                                if (v != _passwordController.text)
-                                  return 'Пароли не совпадают';
+                                if (v == null || v.isEmpty) {
+                                    return 'Подтвердите пароль';
+                                  }
+                                if (v != _passwordController.text) {
+                                    return 'Пароли не совпадают';
+                                  }
                                 return null;
                               },
                             ),

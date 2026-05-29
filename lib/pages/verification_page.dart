@@ -41,10 +41,12 @@ class _VerificationPageState extends State<VerificationPage> {
 
   Future<void> _pickSelfie() async {
     final file = await _imagePicker.pickImageFromCamera();
-    if (file != null) setState(() {
-      _selfie = file;
-      _selfieFaces = null;
-    });
+    if (file != null) {
+      setState(() {
+        _selfie = file;
+        _selfieFaces = null;
+      });
+    }
   }
 
   Future<void> _pickDocument() async {
@@ -870,7 +872,7 @@ class _AutoPendingViewState extends State<_AutoPendingView> {
               Text(
                 left.inSeconds <= 0
                     ? 'Готово, обновляем…'
-                    : 'Осталось: ${mins}м ${secs}с',
+                    : 'Осталось: $minsм $secsс',
                 style: TextStyle(
                   fontFeatures: const [FontFeature.tabularFigures()],
                   fontSize: 18,
