@@ -96,3 +96,5 @@ server/
 # Локальные заметки
 NOTES.md
 TODO.local.md
+
+.fuse_hidden*
