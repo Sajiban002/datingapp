@@ -2,9 +2,19 @@ import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dating_app/models/friend_request_model.dart';
+import 'package:dating_app/models/subscription.dart';
 import 'package:dating_app/models/user_model.dart';
 import 'package:dating_app/services/firestore_service.dart';
 import 'package:dating_app/utils/app_logger.dart';
+
+/// Достигнут лимит друзей текущего тарифа.
+class FriendLimitException implements Exception {
+  FriendLimitException(this.limit);
+  final int limit;
+  @override
+  String toString() =>
+      'Достигнут лимит друзей ($limit). Оформите подписку, чтобы добавить больше.';
+}
 
 class FriendsService {
   static const String _tag = 'FriendsService';
@@ -17,6 +27,27 @@ class FriendsService {
   FriendsService({FirebaseFirestore? db})
       : _db = db ?? FirebaseFirestore.instance;
 
+  /// Текущее число друзей пользователя.
+  Future<int> friendCount(String uid) async {
+    final agg = await _db
+        .collection(_users)
+        .doc(uid)
+        .collection(_friendsSub)
+        .count()
+        .get();
+    return agg.count ?? 0;
+  }
+
+  /// Бросает [FriendLimitException], если у [uid] достигнут лимит тарифа.
+  Future<void> _ensureUnderFriendLimit(
+      String uid, Entitlements ent) async {
+    if (ent.unlimitedFriends) return;
+    final count = await friendCount(uid);
+    if (count >= ent.maxFriends) {
+      throw FriendLimitException(ent.maxFriends);
+    }
+  }
+
   Future<void> sendRequest({
     required UserModel me,
     required String toUid,
@@ -24,6 +55,9 @@ class FriendsService {
     if (me.uid == toUid) {
       throw ArgumentError('Нельзя добавить самого себя');
     }
+
+    // Лимит друзей по тарифу (free — 5, plus — 50, pro — без лимита).
+    await _ensureUnderFriendLimit(me.uid, me.entitlements);
 
     final reqId = FriendRequest.idFor(fromUid: me.uid, toUid: toUid);
     final reverseId = FriendRequest.idFor(fromUid: toUid, toUid: me.uid);
@@ -86,6 +120,14 @@ class FriendsService {
     required String myUid,
     required String fromUid,
   }) async {
+    // Принимая заявку, пользователь сам получает нового друга — проверяем
+    // его лимит по тарифу.
+    final mySnap = await _db.collection(_users).doc(myUid).get();
+    if (mySnap.exists) {
+      await _ensureUnderFriendLimit(
+          myUid, UserModel.fromFirestore(mySnap).entitlements);
+    }
+
     final reqId = FriendRequest.idFor(fromUid: fromUid, toUid: myUid);
     final ref = _db.collection(_requests).doc(reqId);
 

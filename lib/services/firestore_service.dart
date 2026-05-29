@@ -1,4 +1,6 @@
 
+import 'dart:math' as math;
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dating_app/models/chat_model.dart';
 import 'package:dating_app/models/like_request_model.dart';
@@ -170,12 +172,22 @@ class FirestoreService {
     }
   }
 
+  /// Лента кандидатов, отсортированная по алгоритму подбора SPARK.
+  ///
+  /// Вместо «сначала верифицированные, остальные как попало» каждая анкета
+  /// получает скоринг 0..100 по взвешенной формуле (см. [_scoreProfile]) и
+  /// лента сортируется по убыванию совместимости.
+  ///
+  /// [me] — профиль текущего пользователя; если не передан, подгружается.
   Future<List<UserModel>> getProfilesForSwipe(
     String currentUserId, {
     bool verifiedOnly = false,
     String? gender,
+    UserModel? me,
   }) async {
     try {
+      me ??= await getUserProfile(currentUserId);
+
       final swipesSnapshot = await _db
           .collection(_usersCollection)
           .doc(currentUserId)
@@ -187,6 +199,9 @@ class FirestoreService {
       final hidden =
           await ModerationService().fetchHiddenUids(currentUserId);
 
+      // Кто уже лайкнул меня — таким даём буст (взаимный интерес).
+      final likedMeUids = await _fetchIncomingLikeSenderIds(currentUserId);
+
       Query<Map<String, dynamic>> q = _db.collection(_usersCollection);
       if (verifiedOnly) {
         q = q.where('isVerified', isEqualTo: true);
@@ -196,7 +211,8 @@ class FirestoreService {
       }
       final usersSnapshot = await q.limit(150).get();
 
-      final profiles = <UserModel>[];
+      final scored = <_ScoredProfile>[];
+      final rng = math.Random();
       for (final doc in usersSnapshot.docs) {
         if (doc.id == currentUserId) continue;
         if (swipedUserIds.contains(doc.id)) continue;
@@ -206,7 +222,6 @@ class FirestoreService {
         final name = (data['name'] as String?)?.trim() ?? '';
         if (name.isEmpty) continue;
 
-        
         final privacy = data['privacy'];
         if (privacy is Map && privacy['hideFromCards'] == true) continue;
 
@@ -215,22 +230,145 @@ class FirestoreService {
           if (until.isAfter(DateTime.now())) continue;
         }
 
-        profiles.add(UserModel.fromFirestore(doc));
+        final candidate = UserModel.fromFirestore(doc);
+        final score = _scoreProfile(
+          me: me,
+          other: candidate,
+          likedMe: likedMeUids.contains(candidate.uid),
+          // Небольшой «разведочный» шум, чтобы лента не была идентичной
+          // при каждом обновлении и более слабые анкеты тоже всплывали.
+          jitter: (rng.nextDouble() * 2 - 1) * 4,
+        );
+        scored.add(_ScoredProfile(candidate, score));
       }
 
-      profiles.sort((a, b) {
-        if (a.hasVerificationBadge == b.hasVerificationBadge) return 0;
-        return a.hasVerificationBadge ? -1 : 1;
-      });
+      scored.sort((a, b) => b.score.compareTo(a.score));
 
       AppLogger.i(_tag,
-          'getProfilesForSwipe(verifiedOnly=$verifiedOnly, gender=$gender) → ${profiles.length}');
-      return profiles;
+          'getProfilesForSwipe(verifiedOnly=$verifiedOnly, gender=$gender) → ${scored.length} (scored)');
+      return scored.map((e) => e.user).toList();
     } catch (e, st) {
       AppLogger.e(_tag, 'getProfilesForSwipe failed',
           error: e, stackTrace: st);
       return <UserModel>[];
     }
+  }
+
+  /// ID пользователей, у которых есть pending-лайк в мою сторону.
+  Future<Set<String>> _fetchIncomingLikeSenderIds(String myUid) async {
+    try {
+      final snap = await _db
+          .collection(_likeRequestsCollection)
+          .where('receiverId', isEqualTo: myUid)
+          .where('status', isEqualTo: 'pending')
+          .get();
+      return snap.docs
+          .map((d) => (d.data()['senderId'] as String?) ?? '')
+          .where((s) => s.isNotEmpty)
+          .toSet();
+    } catch (e) {
+      AppLogger.w(_tag, 'fetchIncomingLikeSenderIds failed: $e');
+      return <String>{};
+    }
+  }
+
+  // ──────────────────────────────────────────────────────────────────
+  // АЛГОРИТМ ПОДБОРА SPARK
+  //
+  // Итоговый Score (0..100) = 100 × Σ(wᵢ × Mᵢ) + jitter, где Σwᵢ = 1.0.
+  //
+  //   M_geo (0.22)  — близость по геолокации, плавное затухание exp(-d/25 км).
+  //   M_age (0.18)  — совпадение возраста, гауссиана σ=5 лет.
+  //   M_music(0.15) — общий вкус: Жаккар по любимым альбомам Last.fm.
+  //   M_act (0.12)  — свежесть активности (онлайн/сегодня/неделя/месяц).
+  //   M_ver (0.10)  — верификация: 1.0 если подтверждён, иначе 0.5.
+  //   M_full(0.13)  — заполненность анкеты (фото, о себе, альбомы, город).
+  //   M_like(0.10)  — взаимный интерес: 1.0 если уже лайкнул меня.
+  // ──────────────────────────────────────────────────────────────────
+  static const double _wGeo = 0.22;
+  static const double _wAge = 0.18;
+  static const double _wMusic = 0.15;
+  static const double _wActivity = 0.12;
+  static const double _wVerify = 0.10;
+  static const double _wComplete = 0.13;
+  static const double _wMutual = 0.10;
+
+  double _scoreProfile({
+    required UserModel? me,
+    required UserModel other,
+    required bool likedMe,
+    double jitter = 0,
+  }) {
+    final mGeo = _geoScore(me?.location, other.location);
+    final mAge = _ageScore(me?.age, other.age);
+    final mMusic = _musicScore(me?.favoriteAlbums, other.favoriteAlbums);
+    final mAct = _activityScore(other);
+    final mVer = other.hasVerificationBadge ? 1.0 : 0.5;
+    final mFull = _completenessScore(other);
+    final mLike = likedMe ? 1.0 : 0.0;
+
+    final weighted = _wGeo * mGeo +
+        _wAge * mAge +
+        _wMusic * mMusic +
+        _wActivity * mAct +
+        _wVerify * mVer +
+        _wComplete * mFull +
+        _wMutual * mLike;
+
+    return (weighted * 100 + jitter).clamp(0.0, 100.0);
+  }
+
+  /// Плавное затухание по расстоянию. Нет координат у кого-то → нейтрально 0.5.
+  double _geoScore(GeoPoint? a, GeoPoint? b) {
+    if (a == null || b == null) return 0.5;
+    final d = GeoUtils.distanceKm(
+        a.latitude, a.longitude, b.latitude, b.longitude);
+    return math.exp(-d / 25.0).clamp(0.0, 1.0);
+  }
+
+  /// Гауссиана по разнице возраста (σ = 5 лет). Нет возраста → нейтрально 0.5.
+  double _ageScore(int? myAge, int? theirAge) {
+    if (myAge == null || theirAge == null) return 0.5;
+    final diff = (myAge - theirAge).abs();
+    const sigma = 5.0;
+    return math.exp(-(diff * diff) / (2 * sigma * sigma));
+  }
+
+  /// Коэффициент Жаккара по любимым альбомам: |∩| / |∪|.
+  double _musicScore(List<FavoriteAlbum>? mine, List<FavoriteAlbum>? theirs) {
+    if (mine == null || mine.isEmpty || theirs == null || theirs.isEmpty) {
+      return 0.0;
+    }
+    final a = mine.map((e) => e.key).toSet();
+    final b = theirs.map((e) => e.key).toSet();
+    final inter = a.intersection(b).length;
+    final union = a.union(b).length;
+    if (union == 0) return 0.0;
+    return inter / union;
+  }
+
+  /// Свежесть активности пользователя.
+  double _activityScore(UserModel u) {
+    if (u.isOnline) return 1.0;
+    final last = u.lastActive;
+    if (last == null) return 0.1;
+    final ago = DateTime.now().difference(last);
+    if (ago < const Duration(hours: 24)) return 0.7;
+    if (ago < const Duration(days: 7)) return 0.4;
+    if (ago < const Duration(days: 30)) return 0.15;
+    return 0.0;
+  }
+
+  /// Насколько заполнена анкета: доля выполненных пунктов.
+  double _completenessScore(UserModel u) {
+    var got = 0;
+    const total = 5;
+    if ((u.avatarUrl ?? '').isNotEmpty) got++;
+    if ((u.about ?? '').trim().length >= 10) got++;
+    if ((u.photoAlbum?.length ?? 0) >= 2) got++;
+    if ((u.favoriteAlbums?.isNotEmpty ?? false)) got++;
+    if ((u.city ?? '').isNotEmpty) got++;
+    return got / total;
   }
 
   Future<List<NearbyProfile>> getNearbyProfiles(
@@ -337,6 +475,34 @@ class FirestoreService {
       });
     } catch (e, st) {
       AppLogger.e(_tag, 'recordSwipe failed', error: e, stackTrace: st);
+    }
+  }
+
+  /// Отмена последнего свайпа: удаляем запись свайпа и (если был лайк)
+  /// отзываем pending-заявку, чтобы анкета снова появилась в ленте.
+  Future<void> undoSwipe(String currentUserId, String swipedUserId) async {
+    try {
+      await _db
+          .collection(_usersCollection)
+          .doc(currentUserId)
+          .collection(_swipesCollection)
+          .doc(swipedUserId)
+          .delete();
+    } catch (e) {
+      AppLogger.w(_tag, 'undoSwipe: delete swipe failed: $e');
+    }
+    try {
+      final likes = await _db
+          .collection(_likeRequestsCollection)
+          .where('senderId', isEqualTo: currentUserId)
+          .where('receiverId', isEqualTo: swipedUserId)
+          .where('status', isEqualTo: 'pending')
+          .get();
+      for (final doc in likes.docs) {
+        await doc.reference.delete();
+      }
+    } catch (e) {
+      AppLogger.w(_tag, 'undoSwipe: cancel like failed: $e');
     }
   }
 
@@ -809,4 +975,11 @@ class NearbyProfile {
   final UserModel user;
   final double distanceKm;
   const NearbyProfile({required this.user, required this.distanceKm});
+}
+
+/// Кандидат вместе с рассчитанным баллом совместимости (для сортировки ленты).
+class _ScoredProfile {
+  final UserModel user;
+  final double score;
+  const _ScoredProfile(this.user, this.score);
 }

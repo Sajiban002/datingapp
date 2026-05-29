@@ -4,49 +4,56 @@ import 'package:flutter/material.dart';
 class AppColors {
   AppColors._();
 
-  static const Color brand = Color(0xFFFF5A5F);
-  static const Color brandDark = Color(0xFFE04852);
-  static const Color brandSoft = Color(0xFFFFE4E1);
+  // Единственный акцент приложения — уверенный коралл-красный.
+  // Используется точечно (кнопки, активные иконки), не заливает экран.
+  static const Color brand = Color(0xFFF54E5E);
+  static const Color brandDark = Color(0xFFE03B4C);
+  // Очень мягкий, почти нейтральный тон акцента для фонов чипов/бейджей —
+  // без «жвачного» розового.
+  static const Color brandSoft = Color(0xFFFFEAEC);
 
-  static const Color background = Color(0xFFFBF8F3);
+  // Чистые холодно-нейтральные поверхности вместо тёплого бежевого.
+  static const Color background = Color(0xFFF6F7F9);
   static const Color surface = Color(0xFFFFFFFF);
-  static const Color surfaceAlt = Color(0xFFF3EEE5);
+  static const Color surfaceAlt = Color(0xFFEEF0F3);
 
-  static const Color textPrimary = Color(0xFF1B1A1F);
-  static const Color textSecondary = Color(0xFF60606A);
-  static const Color textMuted = Color(0xFF9C9CA6);
+  static const Color textPrimary = Color(0xFF14151A);
+  static const Color textSecondary = Color(0xFF565A63);
+  static const Color textMuted = Color(0xFF9296A1);
 
-  static const Color border = Color(0xFFEAE4D9);
-  static const Color divider = Color(0xFFEFEAE0);
+  // Тонкие нейтральные границы — почти незаметны, как в современных приложениях.
+  static const Color border = Color(0xFFE7E9ED);
+  static const Color divider = Color(0xFFEDEFF2);
 
-  static const Color success = Color(0xFF2BB673);
-  static const Color warning = Color(0xFFE4A11B);
-  static const Color error = Color(0xFFE05252);
-  static const Color info = Color(0xFF4A90E2);
+  static const Color success = Color(0xFF1FBF75);
+  static const Color warning = Color(0xFFE9A21A);
+  static const Color error = Color(0xFFEF4D4D);
+  static const Color info = Color(0xFF3B82F6);
 
   static const Color online = success;
-  static const Color overlay = Color(0x661B1A1F);
+  static const Color overlay = Color(0x6614151A);
 }
 
 class AppColorsDark {
   AppColorsDark._();
 
-  static const Color brand = Color(0xFFFF7A85);
-  static const Color brandDark = Color(0xFFFF5A66);
-  static const Color brandSoft = Color(0x33FF7A85);
+  static const Color brand = Color(0xFFFF6571);
+  static const Color brandDark = Color(0xFFF54E5E);
+  static const Color brandSoft = Color(0x2EFF6571);
 
-  static const Color background = Color(0xFF0B0B10);
-  static const Color surface = Color(0xFF16161D);
-  static const Color surfaceAlt = Color(0xFF1F1F28);
+  // Холодные нейтральные тёмные поверхности (без коричневого оттенка).
+  static const Color background = Color(0xFF0C0D11);
+  static const Color surface = Color(0xFF17181E);
+  static const Color surfaceAlt = Color(0xFF21232B);
 
-  static const Color textPrimary = Color(0xFFF3F2F5);
-  static const Color textSecondary = Color(0xFFB4B3BD);
-  static const Color textMuted = Color(0xFF74737D);
+  static const Color textPrimary = Color(0xFFF2F3F6);
+  static const Color textSecondary = Color(0xFFAEB1BB);
+  static const Color textMuted = Color(0xFF6E727C);
 
-  static const Color border = Color(0xFF26262F);
-  static const Color divider = Color(0xFF1E1E26);
+  static const Color border = Color(0xFF272932);
+  static const Color divider = Color(0xFF1F212A);
 
-  static const Color success = Color(0xFF3FCB87);
+  static const Color success = Color(0xFF34CE86);
   static const Color warning = Color(0xFFF2B84B);
   static const Color error = Color(0xFFF26B6B);
   static const Color info = Color(0xFF5CA9FF);

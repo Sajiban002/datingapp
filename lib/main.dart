@@ -5,6 +5,8 @@ import 'package:dating_app/pages/auth_wrapper.dart';
 import 'package:dating_app/pages/onboarding_intro_page.dart';
 import 'package:dating_app/firebase_options.dart';
 import 'package:dating_app/services/in_app_banner_service.dart';
+import 'package:dating_app/services/token_service.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:dating_app/theme/app_theme.dart';
 import 'package:dating_app/theme/theme_controller.dart';
 import 'package:dating_app/theme/theme_reveal_scope.dart';
@@ -41,6 +43,19 @@ Future<void> main() async {
       persistenceEnabled: false,
       cacheSizeBytes: Settings.CACHE_SIZE_UNLIMITED,
     );
+
+    // Единая точка управления авто-рефрешем JWT: таймер живёт ровно столько,
+    // сколько есть авторизованный пользователь. На входе/cold-start —
+    // запускается, на выходе — гасится (страховка к AuthService.signOut).
+    FirebaseAuth.instance.authStateChanges().listen((user) {
+      if (user != null) {
+        if (!TokenService.instance.isRunning) {
+          TokenService.instance.start();
+        }
+      } else {
+        TokenService.instance.stop();
+      }
+    });
 
     await initializeDateFormatting('ru', null);
     await themeController.load();

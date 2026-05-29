@@ -1,6 +1,8 @@
 
 import 'package:flutter/material.dart';
 
+import 'pressable.dart';
+
 enum AppButtonVariant { primary, secondary }
 
 class AppButton extends StatelessWidget {
@@ -72,8 +74,11 @@ class AppButton extends StatelessWidget {
             child: child,
           );
 
-    return expanded
+    final sized = expanded
         ? SizedBox(width: double.infinity, child: button)
         : button;
+
+    // Плавная отдача при нажатии; жест по-прежнему ловит сама кнопка.
+    return Pressable(enabled: handler != null, child: sized);
   }
 }

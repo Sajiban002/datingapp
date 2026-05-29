@@ -112,10 +112,21 @@ class AppTheme {
     return base.copyWith(
       colorScheme: colorScheme,
       scaffoldBackgroundColor: scaffoldBg,
-      splashColor: brand.withOpacity(0.08),
-      highlightColor: brand.withOpacity(0.04),
+      splashColor: brand.withOpacity(0.06),
+      highlightColor: brand.withOpacity(0.03),
       dividerColor: divider,
       textTheme: textTheme,
+      // Быстрые, лёгкие переходы между экранами — без «тяжёлой» Material-анимации.
+      pageTransitionsTheme: const PageTransitionsTheme(
+        builders: {
+          TargetPlatform.android: _SmoothPageTransitionsBuilder(),
+          TargetPlatform.iOS: _SmoothPageTransitionsBuilder(),
+          TargetPlatform.macOS: _SmoothPageTransitionsBuilder(),
+          TargetPlatform.windows: _SmoothPageTransitionsBuilder(),
+          TargetPlatform.linux: _SmoothPageTransitionsBuilder(),
+          TargetPlatform.fuchsia: _SmoothPageTransitionsBuilder(),
+        },
+      ),
       appBarTheme: AppBarTheme(
         backgroundColor: surface,
         foregroundColor: textPrimary,
@@ -143,13 +154,13 @@ class AppTheme {
         style: ElevatedButton.styleFrom(
           backgroundColor: brand,
           foregroundColor: Colors.white,
-          minimumSize: const Size.fromHeight(52),
+          minimumSize: const Size.fromHeight(50),
           elevation: 0,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(13),
           ),
           textStyle: GoogleFonts.inter(
-            fontSize: 16,
+            fontSize: 15.5,
             fontWeight: FontWeight.w600,
           ),
         ),
@@ -167,12 +178,12 @@ class AppTheme {
         style: OutlinedButton.styleFrom(
           foregroundColor: textPrimary,
           side: BorderSide(color: border),
-          minimumSize: const Size.fromHeight(52),
+          minimumSize: const Size.fromHeight(50),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(13),
           ),
           textStyle: GoogleFonts.inter(
-            fontSize: 16,
+            fontSize: 15.5,
             fontWeight: FontWeight.w500,
           ),
         ),
@@ -192,7 +203,7 @@ class AppTheme {
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: BorderSide(color: brand, width: 1.4),
+          borderSide: BorderSide(color: brand, width: 1.2),
         ),
         errorBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
@@ -245,6 +256,38 @@ class AppTheme {
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
         ),
+      ),
+    );
+  }
+}
+
+/// Лёгкий, быстрый переход между страницами: короткий fade + едва заметный
+/// сдвиг вверх. Ощущается «гладко», как в Telegram, и не лагает на слабых
+/// устройствах (без тяжёлой Material-анимации с тенью и масштабом).
+class _SmoothPageTransitionsBuilder extends PageTransitionsBuilder {
+  const _SmoothPageTransitionsBuilder();
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    final curved = CurvedAnimation(
+      parent: animation,
+      curve: Curves.easeOutCubic,
+      reverseCurve: Curves.easeInCubic,
+    );
+    return FadeTransition(
+      opacity: curved,
+      child: SlideTransition(
+        position: Tween<Offset>(
+          begin: const Offset(0, 0.02),
+          end: Offset.zero,
+        ).animate(curved),
+        child: child,
       ),
     );
   }

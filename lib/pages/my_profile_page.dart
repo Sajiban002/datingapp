@@ -1,7 +1,9 @@
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:dating_app/models/subscription.dart';
 import 'package:dating_app/models/user_model.dart';
 import 'package:dating_app/pages/music/album_picker_page.dart';
+import 'package:dating_app/pages/subscription/paywall_page.dart';
 import 'package:dating_app/pages/blocked_users_page.dart';
 import 'package:dating_app/pages/verification_page.dart';
 import 'package:dating_app/services/auth_service.dart';
@@ -45,6 +47,29 @@ class _MyProfilePageState extends State<MyProfilePage> {
     if (uid != null) {
       _profileStream = _firestoreService.getUserProfileStream(uid);
     }
+  }
+
+  /// Проверяет право [test] у текущего пользователя. Если права нет —
+  /// открывает экран подписки и, после возможной покупки, перепроверяет.
+  /// Возвращает true, если право в итоге есть.
+  Future<bool> _ensureEntitled(
+    bool Function(Entitlements) test, {
+    SubscriptionTier highlight = SubscriptionTier.pro,
+  }) async {
+    final uid = currentUser?.uid;
+    if (uid == null) return false;
+    final me = await _firestoreService.getUserProfile(uid);
+    if (me != null && test(me.entitlements)) return true;
+    if (!mounted) return false;
+    final upgraded = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => PaywallPage(highlight: highlight)),
+    );
+    if (upgraded == true) {
+      final refreshed = await _firestoreService.getUserProfile(uid);
+      return refreshed != null && test(refreshed.entitlements);
+    }
+    return false;
   }
 
   void _showImageSourceDialog(Function(ImageSource) onSourceSelected) {
@@ -138,6 +163,8 @@ class _MyProfilePageState extends State<MyProfilePage> {
 
   Future<void> _pickAndUploadBanner() async {
     if (currentUser == null) return;
+    // Кастомная шапка профиля — только Pro.
+    if (!await _ensureEntitled((e) => e.canCustomizeProfile)) return;
     _showImageSourceDialog((source) async {
       setState(() => _isUploadingBanner = true);
       try {
@@ -169,6 +196,24 @@ class _MyProfilePageState extends State<MyProfilePage> {
 
   Future<void> _addPhotoToAlbum() async {
     if (currentUser == null) return;
+    // Лимит фото зависит от тарифа (free 3 / plus 9 / pro 20).
+    final uid = currentUser!.uid;
+    final me = await _firestoreService.getUserProfile(uid);
+    final ent = me?.entitlements ?? Entitlements.free;
+    final current = me?.photoAlbum?.length ?? 0;
+    if (current >= ent.maxAlbumPhotos) {
+      if (!mounted) return;
+      final highlight = ent.tier == SubscriptionTier.pro
+          ? SubscriptionTier.pro
+          : (ent.tier == SubscriptionTier.plus
+              ? SubscriptionTier.pro
+              : SubscriptionTier.plus);
+      await Navigator.push<bool>(
+        context,
+        MaterialPageRoute(builder: (_) => PaywallPage(highlight: highlight)),
+      );
+      return;
+    }
     _showImageSourceDialog((source) async {
       setState(() => _isAddingPhoto = true);
       try {
@@ -459,7 +504,7 @@ class _MyProfilePageState extends State<MyProfilePage> {
             user.nameAndAge,
             style: TextStyle(
               fontSize: 20,
-              fontWeight: FontWeight.w700,
+              fontWeight: FontWeight.w600,
               color: scheme.onSurface,
             ),
           ),
@@ -517,6 +562,14 @@ class _MyProfilePageState extends State<MyProfilePage> {
   }
 
   Future<void> _showEditUsernameDialog(String? current) async {
+    // Уникальный @username доступен с подписки Plus и выше.
+    if (!await _ensureEntitled(
+      (e) => e.canUseUniqueUsername,
+      highlight: SubscriptionTier.plus,
+    )) {
+      return;
+    }
+    if (!mounted) return;
     final scheme = Theme.of(context).colorScheme;
     final ctrl = TextEditingController(text: current ?? '');
     String? error;
@@ -698,6 +751,8 @@ class _MyProfilePageState extends State<MyProfilePage> {
       children: [
         _buildAboutSection(user.about ?? ''),
         const SizedBox(height: 12),
+        _buildSubscriptionCard(user),
+        const SizedBox(height: 12),
         _buildVerificationSection(user),
         const SizedBox(height: 12),
         const PrivacySettingsSection(),
@@ -788,6 +843,64 @@ class _MyProfilePageState extends State<MyProfilePage> {
               color: about.isEmpty ? muted : scheme.onSurface,
             ),
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSubscriptionCard(UserModel user) {
+    final scheme = Theme.of(context).colorScheme;
+    final tier = user.activeTier;
+    final isPaid = tier.isPaid;
+    final subtitle = isPaid
+        ? 'Подписка ${tier.label} активна'
+        : 'Откройте все возможности приложения';
+    return _CardContainer(
+      onTap: () {
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => PaywallPage(
+              highlight: tier == SubscriptionTier.pro
+                  ? SubscriptionTier.pro
+                  : (tier == SubscriptionTier.plus
+                      ? SubscriptionTier.pro
+                      : SubscriptionTier.plus),
+            ),
+          ),
+        );
+      },
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: scheme.primary.withOpacity(0.12),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(Icons.workspace_premium_rounded,
+                color: scheme.primary),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(isPaid ? 'Spark ${tier.label}' : 'Spark Premium',
+                    style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: scheme.onSurface)),
+                const SizedBox(height: 2),
+                Text(subtitle,
+                    style: TextStyle(
+                        fontSize: 13,
+                        color: scheme.onSurface.withOpacity(0.65))),
+              ],
+            ),
+          ),
+          Icon(Icons.arrow_forward_ios_rounded,
+              size: 14, color: scheme.onSurface.withOpacity(0.5)),
         ],
       ),
     );
@@ -884,10 +997,10 @@ class _MyProfilePageState extends State<MyProfilePage> {
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: AppColors.error.withOpacity(0.25)),
       ),
-      child: Row(
+      child: const Row(
         children: [
           Icon(Icons.error_outline_rounded, color: AppColors.error, size: 18),
-          const SizedBox(width: 10),
+          SizedBox(width: 10),
           Expanded(
             child: Text(
               'Верификация отклонена. Попробуйте снова.',
@@ -1042,7 +1155,6 @@ class _MyProfilePageState extends State<MyProfilePage> {
   }
 
   Widget _buildManualVerificationCard() {
-    final scheme = Theme.of(context).colorScheme;
     const yellow = Color(0xFFF59E0B);
 
     return Material(
@@ -1170,7 +1282,10 @@ class _MyProfilePageState extends State<MyProfilePage> {
   Widget _buildPhotosTab(UserModel user) {
     final scheme = Theme.of(context).colorScheme;
     final photoAlbum = user.photoAlbum ?? [];
-    final canAdd = photoAlbum.length < 6;
+    final maxPhotos = user.entitlements.maxAlbumPhotos;
+    // «+» показываем, пока не достигнут абсолютный максимум (Pro). Для free/plus
+    // нажатие на «+» сверх их лимита откроет экран подписки.
+    final canAdd = photoAlbum.length < Entitlements.pro.maxAlbumPhotos;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 80),
@@ -1186,7 +1301,7 @@ class _MyProfilePageState extends State<MyProfilePage> {
                   color: scheme.onSurface),
             ),
             Text(
-              '${photoAlbum.length}/6',
+              '${photoAlbum.length}/$maxPhotos',
               style: TextStyle(
                   fontSize: 14,
                   color: scheme.onSurface.withOpacity(0.65)),
@@ -1473,7 +1588,7 @@ class _MyProfilePageState extends State<MyProfilePage> {
                     style: const TextStyle(
                       color: Colors.white,
                       fontSize: 13,
-                      fontWeight: FontWeight.w700,
+                      fontWeight: FontWeight.w600,
                       height: 1.2,
                     ),
                   ),

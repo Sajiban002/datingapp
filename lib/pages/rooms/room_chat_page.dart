@@ -1052,12 +1052,16 @@ class _MessageBubbleState extends State<_MessageBubble> {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(
-                          message.authorName,
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
-                            color: theme.subtleText,
+                        Flexible(
+                          child: Text(
+                            message.authorName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: theme.subtleText,
+                            ),
                           ),
                         ),
                         if (message.authorVerified) ...[

@@ -110,7 +110,7 @@ class _ChatListPageState extends State<ChatListPage> {
           elevation: 0,
           title: Text(
             'Сообщения',
-            style: GoogleFonts.poppins(
+            style: GoogleFonts.inter(
               fontSize: 24,
               fontWeight: FontWeight.bold,
               color: scheme.onSurface,
@@ -146,7 +146,7 @@ class _ChatListPageState extends State<ChatListPage> {
                 unselectedLabelColor: scheme.onSurface.withOpacity(0.5),
                 indicatorColor: AppColors.brand,
                 labelStyle:
-                    GoogleFonts.poppins(fontWeight: FontWeight.w600),
+                    GoogleFonts.inter(fontWeight: FontWeight.w600),
                 tabs: const [
                   Tab(text: 'ЗАПРОСЫ'),
                   Tab(text: 'ЧАТЫ'),
@@ -202,7 +202,7 @@ class _ChatListPageState extends State<ChatListPage> {
                 const SizedBox(height: 16),
                 Text(
                   'У вас пока нет новых запросов',
-                  style: GoogleFonts.poppins(
+                  style: GoogleFonts.inter(
                     fontSize: 18,
                     color: secondary,
                   ),
@@ -211,7 +211,7 @@ class _ChatListPageState extends State<ChatListPage> {
                 Text(
                   'Свайпайте анкеты, чтобы найти кого-то интересного!',
                   textAlign: TextAlign.center,
-                  style: GoogleFonts.poppins(
+                  style: GoogleFonts.inter(
                     fontSize: 14,
                     color: muted,
                   ),
@@ -303,7 +303,7 @@ class _ChatListPageState extends State<ChatListPage> {
                     request.senderName,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: GoogleFonts.poppins(
+                    style: GoogleFonts.inter(
                       fontSize: 18,
                       fontWeight: FontWeight.bold,
                       color: scheme.onSurface,
@@ -314,7 +314,7 @@ class _ChatListPageState extends State<ChatListPage> {
                     'хочет с вами общаться!',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: GoogleFonts.poppins(
+                    style: GoogleFonts.inter(
                       fontSize: 14,
                       color: secondary,
                     ),
@@ -362,7 +362,7 @@ class _ChatListPageState extends State<ChatListPage> {
                           ),
                           child: Text(
                             'Принять',
-                            style: GoogleFonts.poppins(
+                            style: GoogleFonts.inter(
                               fontWeight: FontWeight.w600,
                             ),
                           ),
@@ -384,7 +384,7 @@ class _ChatListPageState extends State<ChatListPage> {
                           ),
                           child: Text(
                             'Отклонить',
-                            style: GoogleFonts.poppins(
+                            style: GoogleFonts.inter(
                               fontWeight: FontWeight.w600,
                               color: secondary,
                             ),
@@ -439,7 +439,7 @@ class _ChatListPageState extends State<ChatListPage> {
                 const SizedBox(height: 16),
                 Text(
                   'У вас пока нет активных чатов',
-                  style: GoogleFonts.poppins(
+                  style: GoogleFonts.inter(
                     fontSize: 18,
                     color: secondary,
                   ),
@@ -448,7 +448,7 @@ class _ChatListPageState extends State<ChatListPage> {
                 Text(
                   'Принимайте запросы на общение, чтобы начать чат!',
                   textAlign: TextAlign.center,
-                  style: GoogleFonts.poppins(
+                  style: GoogleFonts.inter(
                     fontSize: 14,
                     color: muted,
                   ),
@@ -573,7 +573,7 @@ class _ChatListPageState extends State<ChatListPage> {
                     children: [
                       Text(
                         otherUserName,
-                        style: GoogleFonts.poppins(
+                        style: GoogleFonts.inter(
                           fontSize: 16,
                           fontWeight: unreadCount > 0
                               ? FontWeight.bold
@@ -586,7 +586,7 @@ class _ChatListPageState extends State<ChatListPage> {
                       const SizedBox(height: 4),
                       Text(
                         chat.lastMessage,
-                        style: GoogleFonts.poppins(
+                        style: GoogleFonts.inter(
                           fontSize: 14,
                           color: unreadCount > 0
                               ? scheme.onSurface
@@ -610,7 +610,7 @@ class _ChatListPageState extends State<ChatListPage> {
                         chat.lastMessageTimestamp.toDate(),
                         locale: 'ru',
                       ),
-                      style: GoogleFonts.poppins(
+                      style: GoogleFonts.inter(
                         fontSize: 12,
                         color: muted,
                       ),
@@ -642,7 +642,7 @@ class _ChatListPageState extends State<ChatListPage> {
             const SizedBox(height: 14),
             Text(
               'Не удалось загрузить',
-              style: GoogleFonts.poppins(
+              style: GoogleFonts.inter(
                 fontSize: 17,
                 fontWeight: FontWeight.w600,
                 color: scheme.onSurface,
@@ -654,7 +654,7 @@ class _ChatListPageState extends State<ChatListPage> {
               textAlign: TextAlign.center,
               maxLines: 4,
               overflow: TextOverflow.ellipsis,
-              style: GoogleFonts.poppins(
+              style: GoogleFonts.inter(
                 fontSize: 12.5,
                 color: secondary,
                 height: 1.35,

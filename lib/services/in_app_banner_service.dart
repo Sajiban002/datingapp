@@ -211,7 +211,7 @@ class _BannerOverlayState extends State<_BannerOverlay>
                                   widget.payload.title,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: GoogleFonts.poppins(
+                                  style: GoogleFonts.inter(
                                     fontSize: 13.5,
                                     fontWeight: FontWeight.w600,
                                     color: scheme.onSurface,
@@ -223,7 +223,7 @@ class _BannerOverlayState extends State<_BannerOverlay>
                                     widget.payload.body,
                                     maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
-                                    style: GoogleFonts.poppins(
+                                    style: GoogleFonts.inter(
                                       fontSize: 12.5,
                                       color:
                                           scheme.onSurface.withOpacity(0.72),

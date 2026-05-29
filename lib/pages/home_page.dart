@@ -30,7 +30,7 @@ extension GenderFilterX on GenderFilter {
   }
 }
 
-const _kPrimary = Color(0xFFFF5A5F);
+const _kPrimary = Color(0xFFF54E5E);
 
 class HomePage extends StatefulWidget {
   const HomePage({Key? key}) : super(key: key);
@@ -59,8 +59,16 @@ class _HomePageState extends State<HomePage>
 
   int _swiperGeneration = 0;
 
-  
-  double _dragDx = 0;
+  // Живое смещение верхней карточки (для штампов ЛАЙК/НЕТ).
+  final ValueNotifier<Offset> _dragNotifier = ValueNotifier(Offset.zero);
+
+  // Последний свайп — для кнопки «отмена».
+  String? _lastSwipedUid;
+  // ВАЖНО: состояние «можно отменить» держим в ValueNotifier, а НЕ в setState.
+  // Любой setState во время/после свайпа перестраивает AppinioSwiper и сбивает
+  // его внутренний индекс — отсюда был баг «пропуск каждого второго». Теперь
+  // лента не перестраивается на свайп вообще.
+  final ValueNotifier<bool> _canUndo = ValueNotifier(false);
 
   @override
   void initState() {
@@ -71,6 +79,8 @@ class _HomePageState extends State<HomePage>
   @override
   void dispose() {
     _swiperController.dispose();
+    _dragNotifier.dispose();
+    _canUndo.dispose();
     super.dispose();
   }
 
@@ -79,6 +89,9 @@ class _HomePageState extends State<HomePage>
     _swiperController = AppinioSwiperController();
     _swiperGeneration++;
     _recordedSwipes.clear();
+    _dragNotifier.value = Offset.zero;
+    _lastSwipedUid = null;
+    _canUndo.value = false;
   }
 
   List<UserModel> _getFakeUsers() => [
@@ -139,6 +152,7 @@ class _HomePageState extends State<HomePage>
         currentUserId,
         verifiedOnly: _verifiedOnly,
         gender: _gender.firestoreValue,
+        me: _me,
       );
       if (!mounted) return;
       _resetSwiper();
@@ -282,26 +296,39 @@ class _HomePageState extends State<HomePage>
     if (previousIndex < 0 || previousIndex >= _users.length) return;
     if (activity is! Swipe) return;
 
+    _dragNotifier.value = Offset.zero;
+
     final swipedUser = _users[previousIndex];
     if (swipedUser.uid.startsWith('fake')) return;
     if (!_recordedSwipes.add(swipedUser.uid)) return;
 
     final isLiked = activity.direction == AxisDirection.right;
 
+    // Запоминаем последний свайп для возможной отмены.
+    // Никакого setState — иначе перестроится лента и собьётся индекс свайпа.
+    _lastSwipedUid = swipedUser.uid;
+    _canUndo.value = true;
+
     if (isLiked) {
       _firestoreService.sendLikeRequest(currentUser.uid, swipedUser.uid);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text('Запрос отправлен ${swipedUser.name}'),
-          duration: const Duration(seconds: 1),
-          behavior: SnackBarBehavior.floating,
-          backgroundColor: _kPrimary,
-        ));
-      }
     }
 
     _firestoreService.recordSwipe(
         currentUser.uid, swipedUser.uid, isLiked);
+  }
+
+  Future<void> _undoLastSwipe() async {
+    final currentUser = FirebaseAuth.instance.currentUser;
+    final uid = _lastSwipedUid;
+    if (currentUser == null || uid == null) return;
+
+    await _swiperController.unswipe();
+    await _firestoreService.undoSwipe(currentUser.uid, uid);
+    _recordedSwipes.remove(uid);
+
+    if (!mounted) return;
+    _lastSwipedUid = null;
+    _canUndo.value = false;
   }
 
   Future<void> _openFilterSheet() async {
@@ -361,7 +388,7 @@ class _HomePageState extends State<HomePage>
                     Text('Фильтры',
                         style: TextStyle(
                             fontSize: 17,
-                            fontWeight: FontWeight.w700,
+                            fontWeight: FontWeight.w600,
                             color: scheme.onSurface)),
                   ]),
                 ),
@@ -479,7 +506,7 @@ class _HomePageState extends State<HomePage>
                   'Spark',
                   style: TextStyle(
                     fontSize: 20,
-                    fontWeight: FontWeight.w800,
+                    fontWeight: FontWeight.w700,
                     letterSpacing: -0.4,
                     color: _kPrimary,
                   ),
@@ -501,7 +528,6 @@ class _HomePageState extends State<HomePage>
 
   
   Widget _buildModePill() {
-    final scheme = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Padding(
@@ -590,7 +616,7 @@ class _HomePageState extends State<HomePage>
               '${_radiusKm.toStringAsFixed(0)} км',
               style: const TextStyle(
                   fontSize: 12,
-                  fontWeight: FontWeight.w700,
+                  fontWeight: FontWeight.w600,
                   color: _kPrimary),
             ),
           ),
@@ -635,43 +661,104 @@ class _HomePageState extends State<HomePage>
       return _buildEmpty();
     }
 
-    
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      child: AppinioSwiper(
-        key: ValueKey(_swiperGeneration),
-        controller: _swiperController,
-        cardCount: _users.length,
-        loop: false,
-        onSwipeEnd: _onSwipe,
-        cardBuilder: (context, index) {
-          if (index < 0 || index >= _users.length) {
-            return const SizedBox.shrink();
-          }
-          final user = _users[index];
-          final isFakeUser = user.uid.startsWith('fake');
-          final distanceKm = _distanceByUid[user.uid];
 
-          return Stack(
-            key: ValueKey('card-${user.uid}'),
-            children: [
-              ProfileCard(
-                key: ValueKey('pc-${user.uid}'),
-                user: user,
-                isLocalImage: isFakeUser,
-              ),
-              if (_mode == HomeMode.nearby && distanceKm != null)
-                Positioned(
-                  top: 16,
-                  left: 16,
-                  child: _DistanceBadge(
-                    distanceKm: distanceKm,
-                    clampedTo2km: _radiusKm <= 2,
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+      child: Stack(
+        children: [
+          AppinioSwiper(
+            key: ValueKey(_swiperGeneration),
+            controller: _swiperController,
+            cardCount: _users.length,
+            loop: false,
+            // Плавность: чуть больше угол, мягкая длинная анимация,
+            // выше порог срабатывания — карта едет естественнее.
+            maxAngle: 18,
+            threshold: 70,
+            duration: const Duration(milliseconds: 350),
+            // Стопка карт сзади — ощущение глубины.
+            backgroundCardCount: 2,
+            backgroundCardScale: 0.94,
+            backgroundCardOffset: const Offset(0, 24),
+            onCardPositionChanged: (pos) =>
+                _dragNotifier.value = pos.offset,
+            onSwipeEnd: _onSwipe,
+            onSwipeCancelled: (_) => _dragNotifier.value = Offset.zero,
+            cardBuilder: (context, index) {
+              if (index < 0 || index >= _users.length) {
+                return const SizedBox.shrink();
+              }
+              final user = _users[index];
+              final isFakeUser = user.uid.startsWith('fake');
+              final distanceKm = _distanceByUid[user.uid];
+
+              return Stack(
+                key: ValueKey('card-${user.uid}'),
+                children: [
+                  ProfileCard(
+                    key: ValueKey('pc-${user.uid}'),
+                    user: user,
+                    isLocalImage: isFakeUser,
                   ),
-                ),
-            ],
-          );
-        },
+                  if (_mode == HomeMode.nearby && distanceKm != null)
+                    Positioned(
+                      top: 16,
+                      left: 16,
+                      child: _DistanceBadge(
+                        distanceKm: distanceKm,
+                        clampedTo2km: _radiusKm <= 2,
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+          // Штампы ЛАЙК / НЕТ поверх верхней карточки.
+          Positioned.fill(
+            child: IgnorePointer(
+              child: ValueListenableBuilder<Offset>(
+                valueListenable: _dragNotifier,
+                builder: (_, drag, __) {
+                  final dx = drag.dx;
+                  final like = (dx / 90).clamp(0.0, 1.0);
+                  final nope = (-dx / 90).clamp(0.0, 1.0);
+                  return Stack(
+                    children: [
+                      Positioned(
+                        top: 28,
+                        left: 26,
+                        child: Opacity(
+                          opacity: like,
+                          child: Transform.rotate(
+                            angle: -0.32,
+                            child: const _SwipeStamp(
+                              label: 'ЛАЙК',
+                              color: Color(0xFF2EE6A1),
+                            ),
+                          ),
+                        ),
+                      ),
+                      Positioned(
+                        top: 28,
+                        right: 26,
+                        child: Opacity(
+                          opacity: nope,
+                          child: Transform.rotate(
+                            angle: 0.32,
+                            child: const _SwipeStamp(
+                              label: 'НЕТ',
+                              color: Color(0xFFF54E5E),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -704,7 +791,7 @@ class _HomePageState extends State<HomePage>
               textAlign: TextAlign.center,
               style: const TextStyle(
                   fontSize: 20,
-                  fontWeight: FontWeight.w700,
+                  fontWeight: FontWeight.w600,
                   letterSpacing: -0.3),
             ),
             const SizedBox(height: 8),
@@ -734,7 +821,7 @@ class _HomePageState extends State<HomePage>
                     horizontal: 28, vertical: 12),
               ),
               child: const Text('Обновить',
-                  style: TextStyle(fontWeight: FontWeight.w700)),
+                  style: TextStyle(fontWeight: FontWeight.w600)),
             ),
           ],
         ),
@@ -769,7 +856,7 @@ class _HomePageState extends State<HomePage>
             Text(title,
                 textAlign: TextAlign.center,
                 style: const TextStyle(
-                    fontSize: 18, fontWeight: FontWeight.w700)),
+                    fontSize: 18, fontWeight: FontWeight.w600)),
             const SizedBox(height: 8),
             Text(body,
                 textAlign: TextAlign.center,
@@ -788,7 +875,7 @@ class _HomePageState extends State<HomePage>
                     horizontal: 28, vertical: 12),
               ),
               child: Text(actionLabel,
-                  style: const TextStyle(fontWeight: FontWeight.w700)),
+                  style: const TextStyle(fontWeight: FontWeight.w600)),
             ),
           ],
         ),
@@ -803,25 +890,62 @@ class _HomePageState extends State<HomePage>
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          
+          ValueListenableBuilder<bool>(
+            valueListenable: _canUndo,
+            builder: (_, canUndo, __) => _ActionButton(
+              icon: Icons.undo_rounded,
+              color: const Color(0xFFFFB300),
+              size: 48,
+              iconSize: 22,
+              onTap: canUndo ? _undoLastSwipe : null,
+            ),
+          ),
+          const SizedBox(width: 22),
           _ActionButton(
             icon: Icons.close_rounded,
             color: const Color(0xFF747D8C),
-            size: 56,
-            iconSize: 26,
-            onTap: _swiperController.swipeLeft,
+            size: 58,
+            iconSize: 27,
+            onTap: () => _swiperController.swipeLeft(),
           ),
-          const SizedBox(width: 20),
-          
+          const SizedBox(width: 22),
           _ActionButton(
             icon: Icons.favorite_rounded,
             color: _kPrimary,
-            size: 68,
-            iconSize: 30,
-            onTap: _swiperController.swipeRight,
+            size: 70,
+            iconSize: 31,
+            onTap: () => _swiperController.swipeRight(),
             elevated: true,
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Штамп ЛАЙК/НЕТ поверх карточки во время свайпа.
+class _SwipeStamp extends StatelessWidget {
+  const _SwipeStamp({required this.label, required this.color});
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: color, width: 4),
+        color: color.withOpacity(0.12),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          color: color,
+          fontSize: 30,
+          fontWeight: FontWeight.w900,
+          letterSpacing: 2,
+        ),
       ),
     );
   }
@@ -950,7 +1074,7 @@ class _FilterIconButton extends StatelessWidget {
   }
 }
 
-class _ActionButton extends StatelessWidget {
+class _ActionButton extends StatefulWidget {
   const _ActionButton({
     required this.icon,
     required this.color,
@@ -964,29 +1088,45 @@ class _ActionButton extends StatelessWidget {
   final Color color;
   final double size;
   final double iconSize;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
   final bool elevated;
+
+  @override
+  State<_ActionButton> createState() => _ActionButtonState();
+}
+
+class _ActionButtonState extends State<_ActionButton> {
+  bool _pressed = false;
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final bg = isDark ? const Color(0xFF1E1E2E) : Colors.white;
+    final enabled = widget.onTap != null;
+    final color = enabled ? widget.color : widget.color.withOpacity(0.3);
 
-    return Material(
-      color: bg,
-      shape: const CircleBorder(),
-      elevation: elevated ? 8 : 4,
-      shadowColor: elevated
-          ? color.withOpacity(0.4)
-          : Colors.black.withOpacity(0.15),
-      child: InkWell(
-        onTap: onTap,
-        customBorder: const CircleBorder(),
-        child: SizedBox(
-          width: size,
-          height: size,
-          child: Center(
-            child: Icon(icon, color: color, size: iconSize),
+    return GestureDetector(
+      onTapDown: enabled ? (_) => setState(() => _pressed = true) : null,
+      onTapUp: enabled ? (_) => setState(() => _pressed = false) : null,
+      onTapCancel: enabled ? () => setState(() => _pressed = false) : null,
+      onTap: widget.onTap,
+      child: AnimatedScale(
+        scale: _pressed ? 0.88 : 1.0,
+        duration: const Duration(milliseconds: 120),
+        curve: Curves.easeOut,
+        child: Material(
+          color: bg,
+          shape: const CircleBorder(),
+          elevation: widget.elevated ? 8 : 4,
+          shadowColor: widget.elevated
+              ? color.withOpacity(0.4)
+              : Colors.black.withOpacity(0.15),
+          child: SizedBox(
+            width: widget.size,
+            height: widget.size,
+            child: Center(
+              child: Icon(widget.icon, color: color, size: widget.iconSize),
+            ),
           ),
         ),
       ),

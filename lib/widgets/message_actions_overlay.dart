@@ -251,7 +251,7 @@ class _ActionTile extends StatelessWidget {
             Expanded(
               child: Text(
                 action.label,
-                style: GoogleFonts.poppins(
+                style: GoogleFonts.inter(
                   fontSize: 14.5,
                   fontWeight: FontWeight.w500,
                   color: color,

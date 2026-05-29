@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -70,9 +69,6 @@ class _ImageCropperPageState extends State<ImageCropperPage> {
   
   Rect _imageRect = Rect.zero;   
   Rect _cropRect = Rect.zero;    
-  Size _viewport = Size.zero;    
-
-  
   static const double _minSide = 60;
 
   @override
@@ -124,7 +120,6 @@ class _ImageCropperPageState extends State<ImageCropperPage> {
   
   void _layout(Size viewport) {
     if (_uiImage == null) return;
-    _viewport = viewport;
 
     final imgW = _uiImage!.width.toDouble();
     final imgH = _uiImage!.height.toDouble();
@@ -434,7 +429,7 @@ class _ImageCropperPageState extends State<ImageCropperPage> {
             child: Text(
               widget.title,
               textAlign: TextAlign.center,
-              style: GoogleFonts.poppins(
+              style: GoogleFonts.inter(
                 color: Colors.white,
                 fontSize: 15,
                 fontWeight: FontWeight.w600,
@@ -474,7 +469,7 @@ class _ImageCropperPageState extends State<ImageCropperPage> {
                   color: active ? Colors.black : Colors.white70),
               const SizedBox(width: 6),
               Text(label,
-                  style: GoogleFonts.poppins(
+                  style: GoogleFonts.inter(
                     color: active ? Colors.black : Colors.white,
                     fontSize: 12,
                     fontWeight: FontWeight.w600,

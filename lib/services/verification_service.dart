@@ -64,7 +64,10 @@ class VerificationService {
     }
   }
 
-  Future<DateTime> submitAutoRequest({
+  /// Подаёт авто-заявку и СРАЗУ выставляет вердикт ML.
+  /// Возвращает true если ML одобрил, false если отклонил.
+  /// Никакого ожидания 10 минут больше нет.
+  Future<bool> submitAutoRequest({
     required String userId,
     required dynamic selfie,
     required dynamic document,
@@ -81,7 +84,11 @@ class VerificationService {
         throw Exception('Не удалось загрузить документы');
       }
 
-      final autoApproveAt = DateTime.now().add(const Duration(minutes: 10));
+      final finalStatus = autoCheckPassed ? 'approved' : 'rejected';
+      final now = FieldValue.serverTimestamp();
+      final reason = autoCheckPassed
+          ? null
+          : 'ML-проверка не пройдена. Документ или селфи не прошли распознавание.';
 
       await _db.collection(_requestsCollection).doc(userId).set({
         'userId': userId,
@@ -89,22 +96,37 @@ class VerificationService {
         'documentUrl': documentUrl,
         'documentType': documentType,
         'mode': 'auto',
-        'status': 'autoPending',
+        'status': finalStatus,
         'autoCheckPassed': autoCheckPassed,
         'autoCheck': autoCheckData,
-        'autoApproveAt': Timestamp.fromDate(autoApproveAt),
-        'submittedAt': FieldValue.serverTimestamp(),
+        'submittedAt': now,
+        'reviewedAt': now,
+        'reviewedBy': 'ml-kit',
+        if (reason != null) 'reviewNotes': reason,
       });
 
       await _db.collection(_usersCollection).doc(userId).update({
-        'verificationStatus': 'autoPending',
-        'isVerified': false,
-        'verificationSubmittedAt': FieldValue.serverTimestamp(),
-        'verificationReviewedAt': null,
-        'verificationNotes': null,
+        'verificationStatus': finalStatus,
+        'isVerified': autoCheckPassed,
+        'verificationSubmittedAt': now,
+        'verificationReviewedAt': now,
+        'verificationNotes': reason,
       });
 
-      return autoApproveAt;
+      await _db.collection(_notificationsCollection).add({
+        'userId': userId,
+        'kind': autoCheckPassed
+            ? 'verification_approved'
+            : 'verification_rejected',
+        'title': 'Spark',
+        'body': autoCheckPassed
+            ? 'Авто-верификация пройдена. Синяя галочка добавлена.'
+            : 'Авто-проверка не прошла. Попробуйте загрузить чёткое фото документа и селфи.',
+        'read': false,
+        'createdAt': now,
+      });
+
+      return autoCheckPassed;
     } catch (e, st) {
       AppLogger.e(_tag, 'submitAutoRequest failed', error: e, stackTrace: st);
       rethrow;

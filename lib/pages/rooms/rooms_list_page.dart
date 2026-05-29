@@ -2,8 +2,10 @@
 import 'dart:ui';
 
 import 'package:dating_app/models/room_model.dart';
+import 'package:dating_app/models/subscription.dart';
 import 'package:dating_app/models/user_model.dart';
 import 'package:dating_app/pages/rooms/create_room_page.dart';
+import 'package:dating_app/pages/subscription/paywall_page.dart';
 import 'package:dating_app/pages/rooms/room_chat_page.dart';
 import 'package:dating_app/services/firestore_service.dart';
 import 'package:dating_app/services/room_service.dart';
@@ -52,8 +54,22 @@ class _RoomsListPageState extends State<RoomsListPage> {
     setState(() => _me = me);
   }
 
-  void _openCreate() {
+  Future<void> _openCreate() async {
     if (_me == null) return;
+    // Создавать комнаты могут только Pro-подписчики.
+    if (!_me!.entitlements.canCreateRooms) {
+      final upgraded = await Navigator.push<bool>(
+        context,
+        MaterialPageRoute(
+          builder: (_) => const PaywallPage(highlight: SubscriptionTier.pro),
+        ),
+      );
+      if (upgraded == true) {
+        await _loadMe();
+      }
+      if (!mounted || !(_me?.entitlements.canCreateRooms ?? false)) return;
+    }
+    if (!mounted) return;
     Navigator.push(
       context,
       MaterialPageRoute(builder: (_) => CreateRoomPage(me: _me!)),

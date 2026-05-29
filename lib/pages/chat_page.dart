@@ -1,7 +1,6 @@
 
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:image_picker/image_picker.dart';
@@ -648,7 +647,7 @@ class _ChatPageState extends State<ChatPage> {
               children: [
                 Text(
                   'Тема чата',
-                  style: GoogleFonts.poppins(
+                  style: GoogleFonts.inter(
                     fontSize: 16,
                     fontWeight: FontWeight.w600,
                     color: Theme.of(context).colorScheme.onSurface,
@@ -657,7 +656,7 @@ class _ChatPageState extends State<ChatPage> {
                 const SizedBox(height: 6),
                 Text(
                   'Выбор виден только тебе — у собеседника своя тема.',
-                  style: GoogleFonts.poppins(
+                  style: GoogleFonts.inter(
                     fontSize: 12,
                     color: Theme.of(context).colorScheme.onSurface.withOpacity(0.65),
                   ),
@@ -707,7 +706,7 @@ class _ChatPageState extends State<ChatPage> {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               textAlign: TextAlign.center,
-                              style: GoogleFonts.poppins(
+                              style: GoogleFonts.inter(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w500,
                                 color: t.textColor,
@@ -838,7 +837,7 @@ class _ChatPageState extends State<ChatPage> {
             Text(
               'Сообщения от заблокированного пользователя',
               textAlign: TextAlign.center,
-              style: GoogleFonts.poppins(
+              style: GoogleFonts.inter(
                 fontSize: 15,
                 fontWeight: FontWeight.w600,
                 color: theme.textColor,
@@ -848,7 +847,7 @@ class _ChatPageState extends State<ChatPage> {
             Text(
               'Чтобы видеть и писать снова — разблокируй его в настройках профиля.',
               textAlign: TextAlign.center,
-              style: GoogleFonts.poppins(
+              style: GoogleFonts.inter(
                 fontSize: 13,
                 color: theme.subtleText,
               ),
@@ -886,7 +885,7 @@ class _ChatPageState extends State<ChatPage> {
                 Flexible(
                   child: Text(
                     widget.otherUserName,
-                    style: GoogleFonts.poppins(
+                    style: GoogleFonts.inter(
                       fontSize: 15,
                       fontWeight: FontWeight.w600,
                       color: theme.textColor,
@@ -1014,7 +1013,7 @@ class _ChatPageState extends State<ChatPage> {
               child: Text(
                 'Не получилось загрузить сообщения',
                 textAlign: TextAlign.center,
-                style: GoogleFonts.poppins(color: theme.subtleText),
+                style: GoogleFonts.inter(color: theme.subtleText),
               ),
             ),
           );
@@ -1132,7 +1131,7 @@ class _ChatPageState extends State<ChatPage> {
           Text(
             label,
             textAlign: TextAlign.center,
-            style: GoogleFonts.poppins(
+            style: GoogleFonts.inter(
               fontSize: 11.5,
               fontWeight: FontWeight.w500,
               color: theme.subtleText,
@@ -1167,7 +1166,7 @@ class _ChatPageState extends State<ChatPage> {
             const SizedBox(height: 14),
             Text(
               'Поздоровайся первым',
-              style: GoogleFonts.poppins(
+              style: GoogleFonts.inter(
                 fontSize: 15,
                 fontWeight: FontWeight.w600,
                 color: theme.textColor,
@@ -1177,7 +1176,7 @@ class _ChatPageState extends State<ChatPage> {
             Text(
               'Одно короткое сообщение — и разговор начнётся.',
               textAlign: TextAlign.center,
-              style: GoogleFonts.poppins(
+              style: GoogleFonts.inter(
                 fontSize: 12.5,
                 color: theme.subtleText,
                 height: 1.4,
@@ -1208,7 +1207,7 @@ class _ChatPageState extends State<ChatPage> {
             padding: const EdgeInsets.symmetric(horizontal: 10),
             child: Text(
               label,
-              style: GoogleFonts.poppins(
+              style: GoogleFonts.inter(
                 fontSize: 11,
                 color: theme.subtleText,
                 fontWeight: FontWeight.w500,
@@ -1278,7 +1277,7 @@ class _ChatPageState extends State<ChatPage> {
                 inputFormatters: [
                   LengthLimitingTextInputFormatter(2000),
                 ],
-                style: GoogleFonts.poppins(
+                style: GoogleFonts.inter(
                   fontSize: 14.5,
                   color: theme.textColor,
                 ),
@@ -1289,7 +1288,7 @@ class _ChatPageState extends State<ChatPage> {
                   fillColor: theme.surfaceCard,
                   hintText: 'Сообщение…',
                   counterText: '',
-                  hintStyle: GoogleFonts.poppins(
+                  hintStyle: GoogleFonts.inter(
                     fontSize: 14.5,
                     color: theme.subtleText,
                   ),
@@ -1504,7 +1503,7 @@ class _MessageBubbleState extends State<_MessageBubble> {
                     children: [
                       Text(
                         DateFormat('HH:mm').format(message.timestamp.toDate()),
-                        style: GoogleFonts.poppins(
+                        style: GoogleFonts.inter(
                           fontSize: 10.5,
                           color: theme.subtleText,
                         ),
@@ -1551,7 +1550,7 @@ class _MessageBubbleState extends State<_MessageBubble> {
         ),
         child: Text(
           'Сообщение удалено',
-          style: GoogleFonts.poppins(
+          style: GoogleFonts.inter(
             fontSize: 13,
             fontStyle: FontStyle.italic,
             color: theme.subtleText,
@@ -1623,7 +1622,7 @@ class _MessageBubbleState extends State<_MessageBubble> {
       ),
       child: Text(
         message.text,
-        style: GoogleFonts.poppins(
+        style: GoogleFonts.inter(
           fontSize: 14,
           color: textColor,
           height: 1.4,

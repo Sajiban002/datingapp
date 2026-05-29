@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:dating_app/models/subscription.dart';
 
 enum Gender { male, female, other }
 enum VerificationStatus { pending, autoPending, approved, rejected, notSubmitted }
@@ -68,6 +69,12 @@ class UserModel {
   final bool? showNearby;
   final bool? showOnMap;
 
+  /// Уровень подписки, как хранится в Firestore ('free'/'plus'/'pro').
+  final SubscriptionTier subscriptionTier;
+
+  /// До какого момента действует платная подписка. null — бессрочно/нет.
+  final DateTime? subscriptionUntil;
+
   UserModel({
     required this.uid,
     this.name,
@@ -93,7 +100,28 @@ class UserModel {
     this.verificationNotes,
     this.showNearby,
     this.showOnMap,
+    this.subscriptionTier = SubscriptionTier.free,
+    this.subscriptionUntil,
   });
+
+  /// Действующий уровень подписки с учётом срока действия.
+  /// Если подписка истекла — пользователь снова на [SubscriptionTier.free].
+  SubscriptionTier get activeTier {
+    if (subscriptionTier == SubscriptionTier.free) {
+      return SubscriptionTier.free;
+    }
+    if (subscriptionUntil != null &&
+        subscriptionUntil!.isBefore(DateTime.now())) {
+      return SubscriptionTier.free;
+    }
+    return subscriptionTier;
+  }
+
+  /// Права текущего пользователя (учитывают срок подписки).
+  Entitlements get entitlements => Entitlements.of(activeTier);
+
+  bool get isPlus => activeTier.atLeast(SubscriptionTier.plus);
+  bool get isPro => activeTier == SubscriptionTier.pro;
 
   String get nameAndAge =>
       name != null && age != null ? '$name, $age' : name ?? 'Без имени';
@@ -158,6 +186,10 @@ class UserModel {
       verificationNotes: data['verificationNotes'],
       showNearby: data['showNearby'] as bool?,
       showOnMap: data['showOnMap'] as bool?,
+      subscriptionTier:
+          SubscriptionTierX.fromRaw(data['subscriptionTier'] as String?),
+      subscriptionUntil:
+          (data['subscriptionUntil'] as Timestamp?)?.toDate(),
     );
   }
 
@@ -191,6 +223,9 @@ class UserModel {
       if (verificationNotes != null) "verificationNotes": verificationNotes,
       if (showNearby != null) "showNearby": showNearby,
       if (showOnMap != null) "showOnMap": showOnMap,
+      "subscriptionTier": subscriptionTier.raw,
+      if (subscriptionUntil != null)
+        "subscriptionUntil": Timestamp.fromDate(subscriptionUntil!),
     };
   }
 
@@ -219,6 +254,8 @@ class UserModel {
     String? verificationNotes,
     bool? showNearby,
     bool? showOnMap,
+    SubscriptionTier? subscriptionTier,
+    DateTime? subscriptionUntil,
   }) {
     return UserModel(
       uid: uid ?? this.uid,
@@ -247,6 +284,8 @@ class UserModel {
       verificationNotes: verificationNotes ?? this.verificationNotes,
       showNearby: showNearby ?? this.showNearby,
       showOnMap: showOnMap ?? this.showOnMap,
+      subscriptionTier: subscriptionTier ?? this.subscriptionTier,
+      subscriptionUntil: subscriptionUntil ?? this.subscriptionUntil,
     );
   }
 }
