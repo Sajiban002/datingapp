@@ -235,9 +235,7 @@ class FirestoreService {
           me: me,
           other: candidate,
           likedMe: likedMeUids.contains(candidate.uid),
-          // Небольшой «разведочный» шум, чтобы лента не была идентичной
-          // при каждом обновлении и более слабые анкеты тоже всплывали.
-          jitter: (rng.nextDouble() * 2 - 1) * 4,
+          rng: rng,
         );
         scored.add(_ScoredProfile(candidate, score));
       }
@@ -273,49 +271,98 @@ class FirestoreService {
   }
 
   // ──────────────────────────────────────────────────────────────────
-  // АЛГОРИТМ ПОДБОРА SPARK
+  // АЛГОРИТМ ПОДБОРА SPARK 2.0 — живой, адаптивный и двусторонний
   //
-  // Итоговый Score (0..100) = 100 × Σ(wᵢ × Mᵢ) + jitter, где Σwᵢ = 1.0.
+  //   Score = 100 · Affinity · Reciprocity · Freshness · Exploration
   //
-  //   M_geo (0.22)  — близость по геолокации, плавное затухание exp(-d/25 км).
-  //   M_age (0.18)  — совпадение возраста, гауссиана σ=5 лет.
-  //   M_music(0.15) — общий вкус: Жаккар по любимым альбомам Last.fm.
-  //   M_act (0.12)  — свежесть активности (онлайн/сегодня/неделя/месяц).
-  //   M_ver (0.10)  — верификация: 1.0 если подтверждён, иначе 0.5.
-  //   M_full(0.13)  — заполненность анкеты (фото, о себе, альбомы, город).
-  //   M_like(0.10)  — взаимный интерес: 1.0 если уже лайкнул меня.
+  // 1) Affinity — совместимость по 6 метрикам, но веса ПЕРСОНАЛЬНЫЕ:
+  //    базовый приор смешивается с выученными предпочтениями (me.taste),
+  //    которые копятся из истории лайков. Лента подстраивается под человека.
+  // 2) Reciprocity — вероятность взаимности: близость ELO-привлекательности
+  //    (desirability), щедрость кандидата на лайки и готовый лайк в мою
+  //    сторону. Подбор двусторонний (как Gale–Shapley / Hinge).
+  // 3) Freshness — временный буст новым анкетам, чтобы они не тонули.
+  // 4) Exploration — «разведка» с затуханием: новичку больше разнообразия
+  //    (Thompson-подобно), опытному — точнее эксплуатируем его вкус.
   // ──────────────────────────────────────────────────────────────────
-  static const double _wGeo = 0.22;
-  static const double _wAge = 0.18;
-  static const double _wMusic = 0.15;
-  static const double _wActivity = 0.12;
-  static const double _wVerify = 0.10;
-  static const double _wComplete = 0.13;
-  static const double _wMutual = 0.10;
+
+  /// Базовые приоры важности метрик до персонализации. Σ = 1.0.
+  static const Map<String, double> _basePrior = {
+    'geo': 0.24,
+    'age': 0.18,
+    'music': 0.16,
+    'activity': 0.12,
+    'verify': 0.10,
+    'complete': 0.20,
+  };
 
   double _scoreProfile({
     required UserModel? me,
     required UserModel other,
     required bool likedMe,
-    double jitter = 0,
+    required math.Random rng,
   }) {
-    final mGeo = _geoScore(me?.location, other.location);
-    final mAge = _ageScore(me?.age, other.age);
-    final mMusic = _musicScore(me?.favoriteAlbums, other.favoriteAlbums);
-    final mAct = _activityScore(other);
-    final mVer = other.hasVerificationBadge ? 1.0 : 0.5;
-    final mFull = _completenessScore(other);
-    final mLike = likedMe ? 1.0 : 0.0;
+    final metrics = <String, double>{
+      'geo': _geoScore(me?.location, other.location),
+      'age': _ageScore(me?.age, other.age),
+      'music': _musicScore(me?.favoriteAlbums, other.favoriteAlbums),
+      'activity': _activityScore(other),
+      'verify': other.hasVerificationBadge ? 1.0 : 0.5,
+      'complete': _completenessScore(other),
+    };
 
-    final weighted = _wGeo * mGeo +
-        _wAge * mAge +
-        _wMusic * mMusic +
-        _wActivity * mAct +
-        _wVerify * mVer +
-        _wComplete * mFull +
-        _wMutual * mLike;
+    // 1) Affinity с персональными весами.
+    final weights = _personalWeights(me?.taste ?? const {});
+    double affinity = 0;
+    weights.forEach((k, w) => affinity += w * (metrics[k] ?? 0));
+    affinity = affinity.clamp(0.0, 1.0);
 
-    return (weighted * 100 + jitter).clamp(0.0, 100.0);
+    // 2) Reciprocity, 3) Freshness, 4) Exploration.
+    final reciprocity = _reciprocity(me, other, likedMe);
+    final freshness = _freshness(other);
+    final swipes = me?.swipeCount ?? 0;
+    final eps = 0.35 / (1 + swipes / 40.0);
+    final exploration = 1 + (rng.nextDouble() * 2 - 1) * eps;
+
+    final score = 100 * affinity * reciprocity * freshness * exploration;
+    return score.clamp(0.0, 100.0);
+  }
+
+  /// Смешивает базовый приор с выученными предпочтениями и нормирует Σ=1.
+  /// taste[k] — средняя величина метрики k у залайканных (0..1); чем выше,
+  /// тем важнее метрика для этого пользователя.
+  Map<String, double> _personalWeights(Map<String, double> taste) {
+    const lambda = 0.6;
+    final raw = <String, double>{};
+    double sum = 0;
+    _basePrior.forEach((k, prior) {
+      final learned = taste[k] ?? 0.5;
+      var w = prior * (1 + lambda * (learned - 0.5) * 2); // приор ± λ
+      if (w < 0.01) w = 0.01;
+      raw[k] = w;
+      sum += w;
+    });
+    if (sum <= 0) return _basePrior;
+    return raw.map((k, v) => MapEntry(k, v / sum));
+  }
+
+  /// Вероятность взаимности: ELO-близость + щедрость кандидата + готовый лайк.
+  double _reciprocity(UserModel? me, UserModel other, bool likedMe) {
+    if (likedMe) return 1.7; // уже лайкнул меня — почти гарантированный матч
+    final myElo = me?.desirability ?? 1000.0;
+    final closeness = math.exp(-(myElo - other.desirability).abs() / 250.0);
+    final openness = other.likeRate.clamp(0.0, 1.0);
+    final r = 0.7 + 0.6 * closeness + 0.4 * openness;
+    return r.clamp(0.6, 1.7);
+  }
+
+  /// Буст новым анкетам (моложе недели), плавно затухает за ~5 дней.
+  double _freshness(UserModel u) {
+    final created = u.createdAt;
+    if (created == null) return 1.0;
+    final days = DateTime.now().difference(created).inHours / 24.0;
+    if (days < 0) return 1.0;
+    return 1 + 0.3 * math.exp(-days / 5.0);
   }
 
   /// Плавное затухание по расстоянию. Нет координат у кого-то → нейтрально 0.5.
@@ -473,8 +520,67 @@ class FirestoreService {
         'isSuperLiked': isSuperLiked,
         'timestamp': FieldValue.serverTimestamp(),
       });
+      // Обновляем поведенческие сигналы SPARK 2.0 (best-effort, не блокирует UI).
+      _updateMatchSignals(currentUserId, swipedUserId, isLiked);
     } catch (e, st) {
       AppLogger.e(_tag, 'recordSwipe failed', error: e, stackTrace: st);
+    }
+  }
+
+  /// Обновляет ELO-привлекательность, избирательность и выученные
+  /// предпочтения после свайпа — это «живая» часть алгоритма SPARK 2.0.
+  Future<void> _updateMatchSignals(
+      String meId, String otherId, bool liked) async {
+    try {
+      final meRef = _db.collection(_usersCollection).doc(meId);
+      final otherRef = _db.collection(_usersCollection).doc(otherId);
+      final snaps = await Future.wait([meRef.get(), otherRef.get()]);
+      if (!snaps[0].exists || !snaps[1].exists) return;
+      final me = UserModel.fromFirestore(snaps[0]);
+      final other = UserModel.fromFirestore(snaps[1]);
+
+      // ELO: лайк — «победа» кандидата, пропуск — «поражение».
+      const k = 24.0;
+      final expected = 1 /
+          (1 + math.pow(10, (me.desirability - other.desirability) / 400));
+      final outcome = liked ? 1.0 : 0.0;
+      final newOtherElo = other.desirability + k * (outcome - expected);
+
+      // Моя избирательность (EMA) и счётчик свайпов.
+      const alpha = 0.1;
+      final newLikeRate =
+          me.likeRate * (1 - alpha) + (liked ? 1.0 : 0.0) * alpha;
+
+      final myUpdates = <String, dynamic>{
+        'swipeCount': me.swipeCount + 1,
+        'likeRate': newLikeRate,
+      };
+
+      // Учимся на лайках: двигаем taste к метрикам того, кого лайкнули.
+      if (liked) {
+        final metrics = {
+          'geo': _geoScore(me.location, other.location),
+          'age': _ageScore(me.age, other.age),
+          'music': _musicScore(me.favoriteAlbums, other.favoriteAlbums),
+          'activity': _activityScore(other),
+          'verify': other.hasVerificationBadge ? 1.0 : 0.5,
+          'complete': _completenessScore(other),
+        };
+        const tasteAlpha = 0.15;
+        final taste = Map<String, double>.from(me.taste);
+        metrics.forEach((key, val) {
+          final prev = taste[key] ?? 0.5;
+          taste[key] = prev * (1 - tasteAlpha) + val * tasteAlpha;
+        });
+        myUpdates['taste'] = taste;
+      }
+
+      await Future.wait([
+        meRef.set(myUpdates, SetOptions(merge: true)),
+        otherRef.set({'desirability': newOtherElo}, SetOptions(merge: true)),
+      ]);
+    } catch (e) {
+      AppLogger.w(_tag, 'updateMatchSignals failed: $e');
     }
   }
 

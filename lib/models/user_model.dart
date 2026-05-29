@@ -75,6 +75,22 @@ class UserModel {
   /// До какого момента действует платная подписка. null — бессрочно/нет.
   final DateTime? subscriptionUntil;
 
+  // ── Поведенческие сигналы для алгоритма SPARK 2.0 ──
+  /// ELO-привлекательность: растёт, когда пользователя лайкают, падает при
+  /// пропусках. Используется для двусторонней совместимости. По умолчанию 1000.
+  final double desirability;
+
+  /// Сколько свайпов сделал пользователь (для затухания «разведки»).
+  final int swipeCount;
+
+  /// Доля лайков среди свайпов 0..1 — насколько пользователь «щедр» на лайки
+  /// (его избирательность и вероятность ответить взаимностью).
+  final double likeRate;
+
+  /// Выученные предпочтения: средняя величина каждой метрики у тех, кого
+  /// пользователь лайкал. Ключи: geo/age/music/activity/verify/complete.
+  final Map<String, double> taste;
+
   UserModel({
     required this.uid,
     this.name,
@@ -102,6 +118,10 @@ class UserModel {
     this.showOnMap,
     this.subscriptionTier = SubscriptionTier.free,
     this.subscriptionUntil,
+    this.desirability = 1000.0,
+    this.swipeCount = 0,
+    this.likeRate = 0.5,
+    this.taste = const {},
   });
 
   /// Действующий уровень подписки с учётом срока действия.
@@ -190,6 +210,13 @@ class UserModel {
           SubscriptionTierX.fromRaw(data['subscriptionTier'] as String?),
       subscriptionUntil:
           (data['subscriptionUntil'] as Timestamp?)?.toDate(),
+      desirability: (data['desirability'] as num?)?.toDouble() ?? 1000.0,
+      swipeCount: (data['swipeCount'] as num?)?.toInt() ?? 0,
+      likeRate: (data['likeRate'] as num?)?.toDouble() ?? 0.5,
+      taste: (data['taste'] as Map?)?.map(
+            (k, v) => MapEntry(k.toString(), (v as num).toDouble()),
+          ) ??
+          const {},
     );
   }
 
@@ -256,6 +283,10 @@ class UserModel {
     bool? showOnMap,
     SubscriptionTier? subscriptionTier,
     DateTime? subscriptionUntil,
+    double? desirability,
+    int? swipeCount,
+    double? likeRate,
+    Map<String, double>? taste,
   }) {
     return UserModel(
       uid: uid ?? this.uid,
@@ -286,6 +317,10 @@ class UserModel {
       showOnMap: showOnMap ?? this.showOnMap,
       subscriptionTier: subscriptionTier ?? this.subscriptionTier,
       subscriptionUntil: subscriptionUntil ?? this.subscriptionUntil,
+      desirability: desirability ?? this.desirability,
+      swipeCount: swipeCount ?? this.swipeCount,
+      likeRate: likeRate ?? this.likeRate,
+      taste: taste ?? this.taste,
     );
   }
 }

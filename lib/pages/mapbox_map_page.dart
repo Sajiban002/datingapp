@@ -1248,21 +1248,6 @@ class _UserMapPinState extends State<_UserMapPin>
                 ),
               ),
               
-              if (widget.user.isOnline)
-                Positioned(
-                  top: 2,
-                  right: 2,
-                  child: Container(
-                    width: 13,
-                    height: 13,
-                    decoration: BoxDecoration(
-                      color: _kGreen,
-                      shape: BoxShape.circle,
-                      border: Border.all(color: Colors.white, width: 2),
-                    ),
-                  ),
-                ),
-              
               Positioned(
                 bottom: 0,
                 left: 0,
@@ -1423,10 +1408,6 @@ class _MapProfileSheet extends StatelessWidget {
                         Row(children: [
                           _badge(_distLabel, _kAccent,
                               Icons.location_on_rounded),
-                          if (user.isOnline) ...[
-                            const SizedBox(width: 6),
-                            _badge('Онлайн', _kGreen, Icons.circle),
-                          ],
                         ]),
                       ]),
                 ),

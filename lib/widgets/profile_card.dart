@@ -170,6 +170,13 @@ class ProfileCard extends StatelessWidget {
               const Icon(Icons.verified_rounded,
                   color: Color(0xFF4FC3F7), size: 19),
             ],
+            if (user.isPro) ...[
+              const SizedBox(width: 6),
+              const _TierBadge(label: 'PRO', color: Color(0xFFFFC042)),
+            ] else if (user.isPlus) ...[
+              const SizedBox(width: 6),
+              const _TierBadge(label: 'PLUS', color: Color(0xFF8E7BFF)),
+            ],
           ],
         ),
         const SizedBox(height: 9),
@@ -180,13 +187,6 @@ class ProfileCard extends StatelessWidget {
           children: [
             if (user.city != null && user.city!.isNotEmpty)
               _GlassChip(icon: Icons.location_on_rounded, label: user.city!),
-            if (user.isOnline)
-              const _GlassChip(
-                icon: Icons.circle,
-                iconSize: 8,
-                iconColor: Color(0xFF2EE6A1),
-                label: 'В сети',
-              ),
           ],
         ),
         if (user.about != null && user.about!.trim().isNotEmpty) ...[
@@ -223,18 +223,45 @@ class ProfileCard extends StatelessWidget {
 }
 
 /// Полупрозрачный «стеклянный» чип поверх фото.
+/// Бейдж уровня подписки (PRO / PLUS) рядом с именем.
+class _TierBadge extends StatelessWidget {
+  const _TierBadge({required this.label, required this.color});
+
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(7),
+        boxShadow: [
+          BoxShadow(color: color.withOpacity(0.5), blurRadius: 6),
+        ],
+      ),
+      child: Text(
+        label,
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 10,
+          fontWeight: FontWeight.w800,
+          letterSpacing: 0.5,
+        ),
+      ),
+    );
+  }
+}
+
 class _GlassChip extends StatelessWidget {
   const _GlassChip({
     required this.icon,
     required this.label,
-    this.iconSize = 13,
-    this.iconColor = Colors.white,
   });
 
   final IconData icon;
   final String label;
-  final double iconSize;
-  final Color iconColor;
 
   @override
   Widget build(BuildContext context) {
@@ -248,7 +275,7 @@ class _GlassChip extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: iconSize, color: iconColor),
+          Icon(icon, size: 13, color: Colors.white),
           const SizedBox(width: 5),
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 150),

@@ -51,9 +51,8 @@ dependencies:
   camera: ^0.10.5+9
   video_player: ^2.8.6
 
-  # auto document verification (mobile only)
-  google_mlkit_text_recognition: ^0.13.0
-  google_mlkit_face_detection: ^0.10.1
+  # auto document verification — Google Cloud Vision (REST, all platforms)
+  # uses the existing `http` dependency above; key in lib/config/vision_config.dart
 
 dev_dependencies:
   flutter_test:

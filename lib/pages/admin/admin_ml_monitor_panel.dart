@@ -158,7 +158,7 @@ class _AdminMlMonitorPanelState extends State<AdminMlMonitorPanel>
           child: Row(
             children: [
               const Text(
-                r'$  mlkit.engine = ',
+                r'$  vision.engine = ',
                 style: TextStyle(
                   color: _Term.cyan,
                   fontFamily: _Term.mono,

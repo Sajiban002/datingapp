@@ -24,7 +24,11 @@ class ProfileSetupPage extends StatefulWidget {
 
 class _ProfileSetupPageState extends State<ProfileSetupPage>
     with SingleTickerProviderStateMixin {
-  static const _totalSteps = 2;
+  static const _totalSteps = 3;
+
+  /// Что важно пользователю при подборе — сразу задаёт вектор `taste`,
+  /// чтобы алгоритм SPARK 2.0 понимал предпочтения с первого дня.
+  final Set<String> _importance = <String>{};
 
   final _formKey = GlobalKey<FormState>();
   final _storageService = StorageService();
@@ -174,6 +178,22 @@ class _ProfileSetupPageState extends State<ProfileSetupPage>
         'isOnline': true,
         'isVerified': false,
         'verificationStatus': 'notSubmitted',
+        // Стартовый вектор предпочтений для алгоритма подбора SPARK 2.0:
+        // выбранные пользователем критерии получают повышенную важность.
+        'taste': {
+          for (final k in const [
+            'geo',
+            'age',
+            'music',
+            'activity',
+            'verify',
+            'complete'
+          ])
+            k: _importance.contains(k) ? 0.85 : 0.5,
+        },
+        'desirability': 1000.0,
+        'swipeCount': 0,
+        'likeRate': 0.5,
       };
 
       await FirebaseFirestore.instance
@@ -243,6 +263,7 @@ class _ProfileSetupPageState extends State<ProfileSetupPage>
           children: [
             _buildBasicInfoStep(),
             _buildPhotosStep(),
+            _buildPreferencesStep(),
           ],
         ),
       ),
@@ -367,6 +388,106 @@ class _ProfileSetupPageState extends State<ProfileSetupPage>
             _emptyPhotoBox()
           else
             _photoGrid(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPreferencesStep() {
+    const options = [
+      ('geo', Icons.place_rounded, 'Рядом', 'Люди поблизости'),
+      ('age', Icons.cake_rounded, 'Возраст', 'Близкий по возрасту'),
+      ('music', Icons.music_note_rounded, 'Музыка', 'Общий вкус в музыке'),
+      ('activity', Icons.bolt_rounded, 'Активность', 'Кто часто онлайн'),
+      ('verify', Icons.verified_rounded, 'Верификация',
+          'Подтверждённые анкеты'),
+      ('complete', Icons.badge_rounded, 'Анкета',
+          'Заполненные профили'),
+    ];
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _buildStepHeader(3, 'Что для вас важно?',
+              'Выберите, что важнее при подборе — алгоритм учтёт это сразу'),
+          const SizedBox(height: 24),
+          ...options.map((o) {
+            final selected = _importance.contains(o.$1);
+            final scheme = Theme.of(context).colorScheme;
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: () => setState(() {
+                  if (selected) {
+                    _importance.remove(o.$1);
+                  } else {
+                    _importance.add(o.$1);
+                  }
+                }),
+                child: Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? scheme.primary.withOpacity(0.10)
+                        : scheme.surface,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: selected
+                          ? scheme.primary
+                          : scheme.onSurface.withOpacity(0.12),
+                      width: selected ? 1.5 : 1,
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(o.$2,
+                          size: 22,
+                          color: selected
+                              ? scheme.primary
+                              : scheme.onSurface.withOpacity(0.6)),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(o.$3,
+                                style: const TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w600)),
+                            Text(o.$4,
+                                style: TextStyle(
+                                    fontSize: 12.5,
+                                    color: scheme.onSurface
+                                        .withOpacity(0.5))),
+                          ],
+                        ),
+                      ),
+                      Icon(
+                        selected
+                            ? Icons.check_circle_rounded
+                            : Icons.circle_outlined,
+                        color: selected
+                            ? scheme.primary
+                            : scheme.onSurface.withOpacity(0.25),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          }),
+          const SizedBox(height: 8),
+          Text(
+            'Можно ничего не выбирать — тогда алгоритм быстро подстроится '
+            'под ваши свайпы.',
+            style: TextStyle(
+              fontSize: 12.5,
+              height: 1.4,
+              color: Theme.of(context).colorScheme.onSurface.withOpacity(0.45),
+            ),
+          ),
         ],
       ),
     );

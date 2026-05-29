@@ -238,21 +238,6 @@ class MapUserCard extends StatelessWidget {
                 ),
               ),
               GenderIcon(gender: user.gender, size: 22),
-              if (user.isOnline) ...[
-                const SizedBox(width: 6),
-                Container(
-                  width: 12,
-                  height: 12,
-                  decoration: BoxDecoration(
-                    color: Colors.green,
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: Colors.white,
-                      width: 2,
-                    ),
-                  ),
-                ),
-              ],
             ],
           ),
 
@@ -409,23 +394,6 @@ class CompactMapUserCard extends StatelessWidget {
                           : _buildDefaultAvatar(),
                     ),
                   ),
-                  if (user.isOnline)
-                    Positioned(
-                      bottom: 2,
-                      right: 2,
-                      child: Container(
-                        width: 14,
-                        height: 14,
-                        decoration: BoxDecoration(
-                          color: Colors.green,
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: Colors.white,
-                            width: 2,
-                          ),
-                        ),
-                      ),
-                    ),
                 ],
               ),
 

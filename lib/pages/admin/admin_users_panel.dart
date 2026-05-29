@@ -1,8 +1,10 @@
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:dating_app/models/subscription.dart';
 import 'package:dating_app/models/user_model.dart';
 import 'package:dating_app/services/moderation_service.dart';
+import 'package:dating_app/services/subscription_service.dart';
 import 'package:dating_app/services/username_service.dart';
 import 'package:dating_app/theme/app_colors.dart';
 import 'package:dating_app/utils/app_logger.dart';
@@ -593,6 +595,8 @@ class _AdminUserDetailPageState extends State<AdminUserDetailPage> {
           const SizedBox(height: 16),
           _buildBanStatusCard(),
           const SizedBox(height: 16),
+          _buildSubscriptionCard(),
+          const SizedBox(height: 16),
           _buildActions(u),
           const SizedBox(height: 32),
         ],
@@ -837,6 +841,159 @@ class _AdminUserDetailPageState extends State<AdminUserDetailPage> {
         );
       },
     );
+  }
+
+  Widget _buildSubscriptionCard() {
+    return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+      stream: _userDocStream,
+      builder: (context, snap) {
+        if (!snap.hasData || snap.data!.data() == null) {
+          return const SizedBox.shrink();
+        }
+        final data = snap.data!.data()!;
+        final tier =
+            SubscriptionTierX.fromRaw(data['subscriptionTier'] as String?);
+        final until = (data['subscriptionUntil'] as Timestamp?)?.toDate();
+        final active = tier != SubscriptionTier.free &&
+            (until == null || until.isAfter(DateTime.now()));
+        final effective = active ? tier : SubscriptionTier.free;
+
+        Color tierColor;
+        switch (effective) {
+          case SubscriptionTier.pro:
+            tierColor = const Color(0xFFFFC042);
+            break;
+          case SubscriptionTier.plus:
+            tierColor = const Color(0xFF8E7BFF);
+            break;
+          case SubscriptionTier.free:
+            tierColor = AppColors.textMuted;
+            break;
+        }
+
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: AppColors.surface,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: AppColors.border),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.workspace_premium_rounded,
+                        size: 18, color: tierColor),
+                    const SizedBox(width: 8),
+                    const Text(
+                      'Подписка',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                    const Spacer(),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: tierColor.withOpacity(0.15),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        effective.label.toUpperCase(),
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          color: tierColor,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  active && until != null
+                      ? 'Действует до ${_fmt(until)}'
+                      : 'Бесплатный уровень',
+                  style: const TextStyle(
+                      fontSize: 13, color: AppColors.textPrimary),
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    _actionChip(
+                      icon: Icons.add_rounded,
+                      label: 'Выдать Plus',
+                      onTap: () => _grantTier(SubscriptionTier.plus),
+                    ),
+                    _actionChip(
+                      icon: Icons.star_rounded,
+                      label: 'Выдать Pro',
+                      onTap: () => _grantTier(SubscriptionTier.pro),
+                    ),
+                    if (active)
+                      _actionChip(
+                        icon: Icons.cancel_rounded,
+                        label: 'Снять подписку',
+                        destructive: true,
+                        onTap: _revokeTier,
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _grantTier(SubscriptionTier tier) async {
+    final months = await showDialog<int>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: Text('Выдать ${tier.label}: на сколько?'),
+        children: [
+          for (final m in const [1, 3, 6, 12])
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, m),
+              child: Text('$m мес.'),
+            ),
+        ],
+      ),
+    );
+    if (months == null) return;
+    try {
+      final until = await SubscriptionService.instance
+          .activate(tier: tier, months: months, uid: widget.uid);
+      _toast('${tier.label} выдан до ${_fmt(until)}');
+      _load();
+    } catch (e) {
+      _toast('Не удалось выдать подписку: $e', isError: true);
+    }
+  }
+
+  Future<void> _revokeTier() async {
+    final ok = await _confirm(
+      title: 'Снять подписку?',
+      message: 'Пользователь вернётся на бесплатный уровень.',
+      destructive: true,
+    );
+    if (!ok) return;
+    try {
+      await SubscriptionService.instance.cancel(uid: widget.uid);
+      _toast('Подписка снята');
+      _load();
+    } catch (e) {
+      _toast('Не удалось: $e', isError: true);
+    }
   }
 
   String _fmt(DateTime d) {

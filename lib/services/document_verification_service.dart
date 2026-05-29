@@ -1,10 +1,13 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
-import 'package:google_mlkit_face_detection/google_mlkit_face_detection.dart';
-import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
+import 'dart:convert';
+import 'dart:io';
 
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:http/http.dart' as http;
+
+import 'package:dating_app/config/vision_config.dart';
 import 'package:dating_app/utils/app_logger.dart';
 
+/// Результат авто-проверки документа.
 class DocumentCheckResult {
   DocumentCheckResult({
     required this.recognizedText,
@@ -23,6 +26,11 @@ class DocumentCheckResult {
   final String? reason;
 }
 
+/// Сервис верификации документов на базе Google Cloud Vision.
+///
+/// Раньше использовался on-device ML Kit; теперь распознавание текста (OCR)
+/// и обнаружение лиц выполняются облачным Cloud Vision API — это точнее и
+/// работает на всех платформах. Ключ задаётся в [VisionConfig].
 class DocumentVerificationService {
   DocumentVerificationService._internal();
 
@@ -33,34 +41,10 @@ class DocumentVerificationService {
   static const _tag = 'DocVerify';
   static const double _matchThreshold = 0.65;
 
-  TextRecognizer? _recognizer;
-  FaceDetector? _faceDetector;
+  Future<void> dispose() async {}
 
-  TextRecognizer _getRecognizer() {
-    return _recognizer ??=
-        TextRecognizer(script: TextRecognitionScript.latin);
-  }
-
-  FaceDetector _getFaceDetector() {
-    return _faceDetector ??= FaceDetector(
-      options: FaceDetectorOptions(
-        performanceMode: FaceDetectorMode.fast,
-        enableLandmarks: false,
-        enableContours: false,
-        enableClassification: false,
-      ),
-    );
-  }
-
-  Future<void> dispose() async {
-    await _recognizer?.close();
-    await _faceDetector?.close();
-    _recognizer = null;
-    _faceDetector = null;
-  }
-
-  /// Проверяет, включена ли авто-проверка в админ-панели.
-  /// Если документа `settings/verification` нет — считаем включённой по умолчанию.
+  /// Включена ли авто-проверка в админ-панели.
+  /// Если документа `settings/verification` нет — считаем включённой.
   Future<bool> isMlEnabled() async {
     try {
       final doc = await FirebaseFirestore.instance
@@ -74,25 +58,26 @@ class DocumentVerificationService {
     }
   }
 
+  /// Распознаёт текст документа и сверяет имя с профилем.
   Future<DocumentCheckResult> checkDocument({
     required String imagePath,
     required String expectedName,
   }) async {
-    if (kIsWeb) {
-      return DocumentCheckResult(
-        recognizedText: '',
-        matchedName: false,
-        nameSimilarity: 0.0,
-        faceCount: 0,
-        passed: false,
-        reason: 'Авто-проверка работает только на мобильном устройстве.',
-      );
+    if (!VisionConfig.isConfigured) {
+      return _fail('Cloud Vision API не настроен (нет ключа).');
     }
     try {
-      final input = InputImage.fromFilePath(imagePath);
-      final result = await _getRecognizer().processImage(input);
+      final annotations = await _annotate(
+        imagePath,
+        features: const [
+          {'type': 'DOCUMENT_TEXT_DETECTION'},
+        ],
+      );
+      if (annotations == null) {
+        return _fail('Не удалось получить ответ от Cloud Vision.');
+      }
 
-      final raw = result.text;
+      final raw = _extractText(annotations);
       final sim = _bestNameSimilarity(raw, expectedName);
       final matched = sim >= _matchThreshold;
 
@@ -106,28 +91,95 @@ class DocumentVerificationService {
       );
     } catch (e, st) {
       AppLogger.e(_tag, 'doc check failed', error: e, stackTrace: st);
-      return DocumentCheckResult(
-        recognizedText: '',
-        matchedName: false,
-        nameSimilarity: 0.0,
-        faceCount: 0,
-        passed: false,
-        reason: 'Ошибка распознавания: $e',
-      );
+      return _fail('Ошибка распознавания: $e');
     }
   }
 
+  /// Считает количество лиц на изображении.
   Future<int> countFaces(String imagePath) async {
-    if (kIsWeb) return 1;
+    if (!VisionConfig.isConfigured) return 0;
     try {
-      final input = InputImage.fromFilePath(imagePath);
-      final faces = await _getFaceDetector().processImage(input);
-      return faces.length;
+      final annotations = await _annotate(
+        imagePath,
+        features: const [
+          {'type': 'FACE_DETECTION', 'maxResults': 10},
+        ],
+      );
+      if (annotations == null) return 0;
+      final faces = annotations['faceAnnotations'] as List?;
+      return faces?.length ?? 0;
     } catch (e) {
       AppLogger.w(_tag, 'face detect failed: $e');
       return 0;
     }
   }
+
+  // ── Cloud Vision ──────────────────────────────────────────────────────
+
+  /// Отправляет изображение в Cloud Vision и возвращает первый ответ.
+  Future<Map<String, dynamic>?> _annotate(
+    String imagePath, {
+    required List<Map<String, dynamic>> features,
+  }) async {
+    final bytes = await File(imagePath).readAsBytes();
+    final content = base64Encode(bytes);
+
+    final body = jsonEncode({
+      'requests': [
+        {
+          'image': {'content': content},
+          'features': features,
+        }
+      ]
+    });
+
+    final resp = await http.post(
+      VisionConfig.annotateUri(),
+      headers: const {'Content-Type': 'application/json'},
+      body: body,
+    );
+
+    if (resp.statusCode != 200) {
+      AppLogger.w(_tag, 'vision http ${resp.statusCode}: ${resp.body}');
+      return null;
+    }
+
+    final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
+    final responses = decoded['responses'] as List?;
+    if (responses == null || responses.isEmpty) return null;
+
+    final first = responses.first as Map<String, dynamic>;
+    final error = first['error'] as Map<String, dynamic>?;
+    if (error != null) {
+      AppLogger.w(_tag, 'vision api error: ${error['message']}');
+      return null;
+    }
+    return first;
+  }
+
+  String _extractText(Map<String, dynamic> annotations) {
+    final full = annotations['fullTextAnnotation'] as Map<String, dynamic>?;
+    if (full != null && full['text'] is String) {
+      return full['text'] as String;
+    }
+    final list = annotations['textAnnotations'] as List?;
+    if (list != null && list.isNotEmpty) {
+      final first = list.first as Map<String, dynamic>;
+      return (first['description'] as String?) ?? '';
+    }
+    return '';
+  }
+
+  DocumentCheckResult _fail(String reason) => DocumentCheckResult(
+        recognizedText: '',
+        matchedName: false,
+        nameSimilarity: 0.0,
+        faceCount: 0,
+        passed: false,
+        reason: reason,
+      );
+
+  // ── Сравнение имён ────────────────────────────────────────────────────
 
   double _bestNameSimilarity(String recognized, String expected) {
     final cleanExpected = _normalize(expected);

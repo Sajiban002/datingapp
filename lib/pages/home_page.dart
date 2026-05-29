@@ -2,6 +2,8 @@
 import 'package:appinio_swiper/appinio_swiper.dart';
 import 'package:dating_app/models/user_model.dart';
 import 'package:dating_app/pages/verification_page.dart';
+import 'package:dating_app/pages/mapbox_map_page.dart';
+import 'package:dating_app/pages/user_info_page.dart';
 import 'package:dating_app/services/firestore_service.dart';
 import 'package:dating_app/services/location_service.dart';
 import 'package:dating_app/theme/app_colors.dart';
@@ -62,13 +64,9 @@ class _HomePageState extends State<HomePage>
   // Живое смещение верхней карточки (для штампов ЛАЙК/НЕТ).
   final ValueNotifier<Offset> _dragNotifier = ValueNotifier(Offset.zero);
 
-  // Последний свайп — для кнопки «отмена».
-  String? _lastSwipedUid;
-  // ВАЖНО: состояние «можно отменить» держим в ValueNotifier, а НЕ в setState.
-  // Любой setState во время/после свайпа перестраивает AppinioSwiper и сбивает
-  // его внутренний индекс — отсюда был баг «пропуск каждого второго». Теперь
-  // лента не перестраивается на свайп вообще.
-  final ValueNotifier<bool> _canUndo = ValueNotifier(false);
+  // ВАЖНО: лента НЕ перестраивается через setState во время/после свайпа —
+  // иначе AppinioSwiper сбивает внутренний индекс (был баг «пропуск каждого
+  // второго»). Поэтому свайп не вызывает setState вообще.
 
   @override
   void initState() {
@@ -80,7 +78,6 @@ class _HomePageState extends State<HomePage>
   void dispose() {
     _swiperController.dispose();
     _dragNotifier.dispose();
-    _canUndo.dispose();
     super.dispose();
   }
 
@@ -90,8 +87,6 @@ class _HomePageState extends State<HomePage>
     _swiperGeneration++;
     _recordedSwipes.clear();
     _dragNotifier.value = Offset.zero;
-    _lastSwipedUid = null;
-    _canUndo.value = false;
   }
 
   List<UserModel> _getFakeUsers() => [
@@ -304,31 +299,13 @@ class _HomePageState extends State<HomePage>
 
     final isLiked = activity.direction == AxisDirection.right;
 
-    // Запоминаем последний свайп для возможной отмены.
     // Никакого setState — иначе перестроится лента и собьётся индекс свайпа.
-    _lastSwipedUid = swipedUser.uid;
-    _canUndo.value = true;
-
     if (isLiked) {
       _firestoreService.sendLikeRequest(currentUser.uid, swipedUser.uid);
     }
 
     _firestoreService.recordSwipe(
         currentUser.uid, swipedUser.uid, isLiked);
-  }
-
-  Future<void> _undoLastSwipe() async {
-    final currentUser = FirebaseAuth.instance.currentUser;
-    final uid = _lastSwipedUid;
-    if (currentUser == null || uid == null) return;
-
-    await _swiperController.unswipe();
-    await _firestoreService.undoSwipe(currentUser.uid, uid);
-    _recordedSwipes.remove(uid);
-
-    if (!mounted) return;
-    _lastSwipedUid = null;
-    _canUndo.value = false;
   }
 
   Future<void> _openFilterSheet() async {
@@ -472,7 +449,10 @@ class _HomePageState extends State<HomePage>
             Expanded(child: _buildBody()),
 
             
-            if (_users.isNotEmpty && !_isLoading) _buildButtons(),
+            if (_mode == HomeMode.friends &&
+                _users.isNotEmpty &&
+                !_isLoading)
+              _buildButtons(),
           ],
         ),
       ),
@@ -657,6 +637,13 @@ class _HomePageState extends State<HomePage>
       );
     }
 
+    // Режим «Рядом»: если поблизости есть люди онлайн — показываем их
+    // профили списком, а не свайп-карточки. Если онлайн никого нет —
+    // показываем карту.
+    if (_mode == HomeMode.nearby) {
+      return _buildNearby();
+    }
+
     if (_users.isEmpty) {
       return _buildEmpty();
     }
@@ -713,7 +700,7 @@ class _HomePageState extends State<HomePage>
               );
             },
           ),
-          // Штампы ЛАЙК / НЕТ поверх верхней карточки.
+          // Фидбек свайпа: лёгкий оттенок экрана + всплывающие сердечки.
           Positioned.fill(
             child: IgnorePointer(
               child: ValueListenableBuilder<Offset>(
@@ -722,44 +709,37 @@ class _HomePageState extends State<HomePage>
                   final dx = drag.dx;
                   final like = (dx / 90).clamp(0.0, 1.0);
                   final nope = (-dx / 90).clamp(0.0, 1.0);
-                  return Stack(
-                    children: [
-                      Positioned(
-                        top: 28,
-                        left: 26,
-                        child: Opacity(
-                          opacity: like,
-                          child: Transform.rotate(
-                            angle: -0.32,
-                            child: const _SwipeStamp(
-                              label: 'ЛАЙК',
-                              color: Color(0xFF2EE6A1),
-                            ),
-                          ),
-                        ),
-                      ),
-                      Positioned(
-                        top: 28,
-                        right: 26,
-                        child: Opacity(
-                          opacity: nope,
-                          child: Transform.rotate(
-                            angle: 0.32,
-                            child: const _SwipeStamp(
-                              label: 'НЕТ',
-                              color: Color(0xFFF54E5E),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  );
+                  return _SwipeFeedback(like: like, nope: nope);
                 },
               ),
             ),
           ),
         ],
       ),
+    );
+  }
+
+  // Список онлайн-профилей рядом, иначе — карта.
+  Widget _buildNearby() {
+    final online = _users.where((u) => u.isOnline).toList();
+    if (online.isEmpty) {
+      // Никого онлайн рядом — открываем карту.
+      return const MapboxMapPage();
+    }
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+      itemCount: online.length,
+      separatorBuilder: (_, __) => const SizedBox(height: 10),
+      itemBuilder: (_, i) {
+        final u = online[i];
+        return _NearbyTile(
+          user: u,
+          distanceKm: _distanceByUid[u.uid],
+          onTap: () => Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => UserInfoPage(user: u)),
+          ),
+        );
+      },
     );
   }
 
@@ -890,30 +870,19 @@ class _HomePageState extends State<HomePage>
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          ValueListenableBuilder<bool>(
-            valueListenable: _canUndo,
-            builder: (_, canUndo, __) => _ActionButton(
-              icon: Icons.undo_rounded,
-              color: const Color(0xFFFFB300),
-              size: 48,
-              iconSize: 22,
-              onTap: canUndo ? _undoLastSwipe : null,
-            ),
-          ),
-          const SizedBox(width: 22),
           _ActionButton(
             icon: Icons.close_rounded,
             color: const Color(0xFF747D8C),
-            size: 58,
-            iconSize: 27,
+            size: 62,
+            iconSize: 29,
             onTap: () => _swiperController.swipeLeft(),
           ),
-          const SizedBox(width: 22),
+          const SizedBox(width: 36),
           _ActionButton(
             icon: Icons.favorite_rounded,
             color: _kPrimary,
-            size: 70,
-            iconSize: 31,
+            size: 72,
+            iconSize: 32,
             onTap: () => _swiperController.swipeRight(),
             elevated: true,
           ),
@@ -923,31 +892,73 @@ class _HomePageState extends State<HomePage>
   }
 }
 
-/// Штамп ЛАЙК/НЕТ поверх карточки во время свайпа.
-class _SwipeStamp extends StatelessWidget {
-  const _SwipeStamp({required this.label, required this.color});
-  final String label;
-  final Color color;
+/// Визуальный фидбек свайпа: плавный оттенок экрана и всплывающие сердечки
+/// при лайке, мягкий серо-красный оттенок при отказе. Без текстовых штампов.
+class _SwipeFeedback extends StatelessWidget {
+  const _SwipeFeedback({required this.like, required this.nope});
+
+  final double like; // 0..1 — свайп вправо
+  final double nope; // 0..1 — свайп влево
+
+  static const _likeColor = Color(0xFF2EE6A1);
+  static const _nopeColor = Color(0xFFF54E5E);
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: color, width: 4),
-        color: color.withOpacity(0.12),
-      ),
-      child: Text(
-        label,
-        style: TextStyle(
-          color: color,
-          fontSize: 30,
-          fontWeight: FontWeight.w900,
-          letterSpacing: 2,
+    final intensity = like > nope ? like : nope;
+    if (intensity <= 0.001) return const SizedBox.shrink();
+    final color = like >= nope ? _likeColor : _nopeColor;
+
+    return Stack(
+      children: [
+        // Плавная заливка фона — экран слегка меняет цвет.
+        Opacity(
+          opacity: intensity * 0.16,
+          child: Container(color: color),
         ),
-      ),
+        // Всплывающие сердечки при лайке.
+        if (like > 0.02) ..._hearts(like),
+        // Крупная иконка по центру как мягкий «водяной знак».
+        Center(
+          child: Opacity(
+            opacity: intensity * 0.85,
+            child: Icon(
+              like >= nope
+                  ? Icons.favorite_rounded
+                  : Icons.close_rounded,
+              size: 84 + 36 * intensity,
+              color: color,
+            ),
+          ),
+        ),
+      ],
     );
+  }
+
+  List<Widget> _hearts(double t) {
+    // Несколько сердечек в фиксированных точках, поднимаются и проявляются.
+    const spots = [
+      [0.18, 0.72],
+      [0.50, 0.82],
+      [0.82, 0.70],
+      [0.32, 0.55],
+      [0.68, 0.58],
+    ];
+    return [
+      for (var i = 0; i < spots.length; i++)
+        Align(
+          alignment: Alignment(spots[i][0] * 2 - 1,
+              (spots[i][1] - t * 0.12) * 2 - 1),
+          child: Opacity(
+            opacity: (t * (1.0 - i * 0.12)).clamp(0.0, 1.0),
+            child: Icon(
+              Icons.favorite_rounded,
+              size: 18 + 16 * t + i * 4,
+              color: _likeColor.withOpacity(0.9),
+            ),
+          ),
+        ),
+    ];
   }
 }
 
@@ -1129,6 +1140,140 @@ class _ActionButtonState extends State<_ActionButton> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Плитка онлайн-профиля рядом (для режима «Рядом»).
+class _NearbyTile extends StatelessWidget {
+  const _NearbyTile({
+    required this.user,
+    required this.distanceKm,
+    required this.onTap,
+  });
+
+  final UserModel user;
+  final double? distanceKm;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final hasAvatar = (user.avatarUrl ?? '').isNotEmpty;
+    return Material(
+      color: scheme.surface,
+      borderRadius: BorderRadius.circular(16),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(
+            children: [
+              Stack(
+                children: [
+                  CircleAvatar(
+                    radius: 28,
+                    backgroundColor: scheme.surfaceVariant,
+                    backgroundImage: hasAvatar
+                        ? NetworkImage(user.avatarUrl!)
+                        : null,
+                    child: hasAvatar
+                        ? null
+                        : Icon(Icons.person,
+                            color: scheme.onSurface.withOpacity(0.4)),
+                  ),
+                  Positioned(
+                    right: 0,
+                    bottom: 0,
+                    child: Container(
+                      width: 13,
+                      height: 13,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF2EE6A1),
+                        shape: BoxShape.circle,
+                        border:
+                            Border.all(color: scheme.surface, width: 2),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            user.nameAndAge,
+                            style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w600),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        if (user.hasVerificationBadge) ...[
+                          const SizedBox(width: 5),
+                          const Icon(Icons.verified_rounded,
+                              color: Color(0xFF4FC3F7), size: 16),
+                        ],
+                        if (user.isPro) ...[
+                          const SizedBox(width: 5),
+                          const _TierBadgeMini(
+                              label: 'PRO', color: Color(0xFFFFC042)),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      [
+                        if ((user.city ?? '').isNotEmpty) user.city!,
+                        if (distanceKm != null)
+                          GeoUtils.humanizeKm(distanceKm!),
+                      ].join(' · '),
+                      style: TextStyle(
+                          fontSize: 13,
+                          color: scheme.onSurface.withOpacity(0.55)),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+              Icon(Icons.chevron_right_rounded,
+                  color: scheme.onSurface.withOpacity(0.3)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Мини-бейдж уровня для списков.
+class _TierBadgeMini extends StatelessWidget {
+  const _TierBadgeMini({required this.label, required this.color});
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        label,
+        style: const TextStyle(
+            color: Colors.white,
+            fontSize: 9,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 0.4),
       ),
     );
   }
