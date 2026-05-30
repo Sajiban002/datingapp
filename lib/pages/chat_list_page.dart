@@ -8,6 +8,7 @@ import 'package:dating_app/pages/chat_page.dart';
 import 'package:dating_app/pages/friends_search_page.dart';
 import 'package:dating_app/services/firestore_service.dart';
 import 'package:dating_app/services/moderation_service.dart';
+import 'package:dating_app/services/mute_service.dart';
 import 'package:dating_app/theme/app_colors.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -26,8 +27,16 @@ class _ChatListPageState extends State<ChatListPage> {
   final ModerationService _moderationService = ModerationService();
   final String? currentUserId = FirebaseAuth.instance.currentUser?.uid;
 
+  final MuteService _muteService = MuteService();
+
   Set<String> _hiddenUids = const {};
+  Set<String> _favChatIds = const {};
+  Set<String> _mutedUids = const {};
+  Set<String> _hiddenChatIds = const {};
   StreamSubscription<Set<String>>? _hiddenSub;
+  StreamSubscription<Set<String>>? _favSub;
+  StreamSubscription<Set<String>>? _mutedSub;
+  StreamSubscription<Set<String>>? _hiddenChatsSub;
 
   int _retryNonce = 0;
 
@@ -41,13 +50,148 @@ class _ChatListPageState extends State<ChatListPage> {
         if (!mounted) return;
         setState(() => _hiddenUids = set);
       });
+      _favSub = _firestoreService.watchFavoriteChatIds(uid).listen((set) {
+        if (!mounted) return;
+        setState(() => _favChatIds = set);
+      });
+      _mutedSub = _muteService.watchMutedUids(uid).listen((set) {
+        if (!mounted) return;
+        setState(() => _mutedUids = set);
+      });
+      _hiddenChatsSub =
+          _firestoreService.watchHiddenChatIds(uid).listen((set) {
+        if (!mounted) return;
+        setState(() => _hiddenChatIds = set);
+      });
     }
   }
 
   @override
   void dispose() {
     _hiddenSub?.cancel();
+    _favSub?.cancel();
+    _mutedSub?.cancel();
+    _hiddenChatsSub?.cancel();
     super.dispose();
+  }
+
+  Future<void> _showChatMenu(
+      String chatId, String otherUserId, String otherName) async {
+    final uid = currentUserId;
+    if (uid == null) return;
+    final scheme = Theme.of(context).colorScheme;
+    final isFav = _favChatIds.contains(chatId);
+    final isMuted = _mutedUids.contains(otherUserId);
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: scheme.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 10),
+            Container(
+              width: 36,
+              height: 4,
+              decoration: BoxDecoration(
+                color: scheme.onSurface.withOpacity(0.15),
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Text(otherName,
+                  style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: scheme.onSurface)),
+            ),
+            ListTile(
+              leading: Icon(
+                  isFav ? Icons.star_rounded : Icons.star_border_rounded,
+                  color: const Color(0xFFFFC042)),
+              title: Text(
+                  isFav ? 'Убрать из избранного' : 'В избранное'),
+              onTap: () {
+                Navigator.pop(ctx);
+                _firestoreService.setChatFavorite(
+                    myUid: uid, chatId: chatId, favorite: !isFav);
+              },
+            ),
+            ListTile(
+              leading: Icon(
+                  isMuted
+                      ? Icons.notifications_active_rounded
+                      : Icons.notifications_off_rounded,
+                  color: scheme.onSurface.withOpacity(0.7)),
+              title: Text(isMuted ? 'Включить звук' : 'Без звука'),
+              onTap: () {
+                Navigator.pop(ctx);
+                if (isMuted) {
+                  _muteService.unmute(myUid: uid, otherUid: otherUserId);
+                } else {
+                  _muteService.mute(myUid: uid, otherUid: otherUserId);
+                }
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.delete_outline_rounded,
+                  color: Color(0xFFFF4D6D)),
+              title: const Text('Удалить у себя',
+                  style: TextStyle(color: Color(0xFFFF4D6D))),
+              onTap: () async {
+                Navigator.pop(ctx);
+                await _confirmHideChat(chatId, otherName);
+              },
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _confirmHideChat(String chatId, String otherName) async {
+    final uid = currentUserId;
+    if (uid == null) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18)),
+        title: const Text('Удалить чат у себя?'),
+        content: Text(
+            'Чат с $otherName исчезнет из вашего списка. У собеседника '
+            'переписка останется.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Отмена')),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFFF4D6D),
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Удалить'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await _firestoreService.hideChatForMe(myUid: uid, chatId: chatId);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Не удалось: $e')),
+      );
+    }
   }
 
   Future<bool> _confirmOpenChatWith(String otherUserId) async {
@@ -460,8 +604,17 @@ class _ChatListPageState extends State<ChatListPage> {
 
         final chats = snapshot.data!.where((c) {
           final other = c.getOtherUserId(currentUserId!);
-          return !_hiddenUids.contains(other);
+          if (_hiddenUids.contains(other)) return false;
+          if (_hiddenChatIds.contains(c.id)) return false; // удалён у себя
+          return true;
         }).toList();
+
+        // Избранные чаты — наверх (порядок внутри сохраняется).
+        chats.sort((a, b) {
+          final fa = _favChatIds.contains(a.id) ? 0 : 1;
+          final fb = _favChatIds.contains(b.id) ? 0 : 1;
+          return fa.compareTo(fb);
+        });
 
         return ListView.builder(
           padding: const EdgeInsets.all(12),
@@ -512,6 +665,8 @@ class _ChatListPageState extends State<ChatListPage> {
               ),
             );
           },
+          onLongPress: () =>
+              _showChatMenu(chat.id, otherUserId, otherUserName),
           borderRadius: BorderRadius.circular(16),
           child: Padding(
             padding: const EdgeInsets.all(16),

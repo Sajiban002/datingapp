@@ -1,4 +1,7 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:dating_app/models/currency.dart';
 import 'package:dating_app/models/subscription.dart';
+import 'package:dating_app/models/user_model.dart';
 import 'package:dating_app/services/subscription_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -9,10 +12,20 @@ import 'package:flutter/services.dart';
 /// Луна, срок, CVC, имя), согласием с условиями и подтверждением. После
 /// успешного подтверждения активирует выбранный тариф.
 class CheckoutPage extends StatefulWidget {
-  const CheckoutPage({super.key, required this.plan, required this.yearly});
+  const CheckoutPage({
+    super.key,
+    required this.plan,
+    required this.yearly,
+    this.currency = AppCurrency.rub,
+    this.recipient,
+  });
 
   final SubscriptionPlan plan;
   final bool yearly;
+  final AppCurrency currency;
+
+  /// Если задан — подписка дарится этому другу, а не покупается себе.
+  final UserModel? recipient;
 
   @override
   State<CheckoutPage> createState() => _CheckoutPageState();
@@ -68,7 +81,8 @@ class _CheckoutPageState extends State<CheckoutPage> {
                 _OrderSummary(
                   title: widget.plan.title,
                   period: widget.yearly ? 'на год' : 'на месяц',
-                  price: _price,
+                  priceLabel: widget.currency.format(_price),
+                  recipient: widget.recipient,
                 ),
                 const SizedBox(height: 24),
                 Text(
@@ -169,7 +183,9 @@ class _CheckoutPageState extends State<CheckoutPage> {
                               color: Colors.white,
                             ),
                           )
-                        : Text('Оплатить $_price ₽'),
+                        : Text(widget.recipient != null
+                            ? 'Подарить · ${widget.currency.format(_price)}'
+                            : 'Оплатить ${widget.currency.format(_price)}'),
                   ),
                 ),
                 const SizedBox(height: 12),
@@ -243,10 +259,26 @@ class _CheckoutPageState extends State<CheckoutPage> {
     try {
       // Имитация обращения к платёжному провайдеру.
       await Future.delayed(const Duration(milliseconds: 1200));
+      final recipient = widget.recipient;
       await SubscriptionService.instance.activate(
         tier: widget.plan.tier,
         months: _months,
+        uid: recipient?.uid, // null → активируем себе
       );
+      // Уведомляем друга о подарке.
+      if (recipient != null) {
+        try {
+          await FirebaseFirestore.instance.collection('notifications').add({
+            'userId': recipient.uid,
+            'kind': 'gift_subscription',
+            'title': 'Вам подарили ${widget.plan.title}!',
+            'body': 'Друг подарил вам подписку ${widget.plan.title} '
+                '${widget.yearly ? 'на год' : 'на месяц'}. Наслаждайтесь!',
+            'read': false,
+            'createdAt': FieldValue.serverTimestamp(),
+          });
+        } catch (_) {}
+      }
       if (!mounted) return;
       await _showSuccess();
       if (mounted) Navigator.pop(context, true);
@@ -280,7 +312,9 @@ class _CheckoutPageState extends State<CheckoutPage> {
             ),
             const SizedBox(height: 16),
             Text(
-              '${widget.plan.title} активирован',
+              widget.recipient != null
+                  ? 'Подарок отправлен'
+                  : '${widget.plan.title} активирован',
               style: TextStyle(
                 fontSize: 18,
                 fontWeight: FontWeight.w700,
@@ -289,7 +323,9 @@ class _CheckoutPageState extends State<CheckoutPage> {
             ),
             const SizedBox(height: 6),
             Text(
-              'Все возможности уже доступны.',
+              widget.recipient != null
+                  ? '${widget.recipient!.name ?? 'Друг'} получит ${widget.plan.title}.'
+                  : 'Все возможности уже доступны.',
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 14,
@@ -316,11 +352,13 @@ class _OrderSummary extends StatelessWidget {
   const _OrderSummary({
     required this.title,
     required this.period,
-    required this.price,
+    required this.priceLabel,
+    this.recipient,
   });
   final String title;
   final String period;
-  final int price;
+  final String priceLabel;
+  final UserModel? recipient;
 
   @override
   Widget build(BuildContext context) {
@@ -349,7 +387,9 @@ class _OrderSummary extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Подписка $title',
+                  recipient != null
+                      ? 'Подарок · ${recipient!.name ?? 'другу'}'
+                      : 'Подписка $title',
                   style: TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w700,
@@ -358,7 +398,7 @@ class _OrderSummary extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  period,
+                  recipient != null ? '$title · $period' : period,
                   style: TextStyle(
                     fontSize: 13,
                     color: scheme.onSurface.withOpacity(0.6),
@@ -368,7 +408,7 @@ class _OrderSummary extends StatelessWidget {
             ),
           ),
           Text(
-            '$price ₽',
+            priceLabel,
             style: TextStyle(
               fontSize: 18,
               fontWeight: FontWeight.w800,

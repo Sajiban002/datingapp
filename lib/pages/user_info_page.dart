@@ -8,6 +8,7 @@ import 'package:dating_app/services/friends_service.dart';
 import 'package:dating_app/services/moderation_service.dart';
 import 'package:dating_app/theme/app_colors.dart';
 import 'package:dating_app/widgets/gender_icon.dart';
+import 'package:dating_app/widgets/online_dot.dart';
 import 'package:dating_app/widgets/report_user_sheet.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -501,6 +502,10 @@ class _ProfileHeader extends StatelessWidget {
                 const SizedBox(width: 4),
                 Icon(Icons.verified_rounded,
                     color: scheme.primary, size: 20),
+              ],
+              if (user.isOnlineNow) ...[
+                const SizedBox(width: 6),
+                OnlineDot(size: 11, borderColor: scheme.surface),
               ],
             ],
           ),

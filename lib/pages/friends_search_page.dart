@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:dating_app/models/friend_request_model.dart';
 import 'package:dating_app/models/user_model.dart';
 import 'package:dating_app/widgets/gender_icon.dart';
+import 'package:dating_app/widgets/online_dot.dart';
 import 'package:dating_app/pages/chat_page.dart';
 import 'package:dating_app/pages/user_info_page.dart';
 import 'package:dating_app/services/firestore_service.dart';
@@ -13,7 +14,10 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
 class FriendsSearchPage extends StatefulWidget {
-  const FriendsSearchPage({super.key});
+  const FriendsSearchPage({super.key, this.initialTab = 0});
+
+  /// 0 — Поиск, 1 — Заявки, 2 — Друзья.
+  final int initialTab;
 
   @override
   State<FriendsSearchPage> createState() => _FriendsSearchPageState();
@@ -39,7 +43,8 @@ class _FriendsSearchPageState extends State<FriendsSearchPage>
   UserModel? _me;
   Future<UserModel?>? _meFuture;
 
-  late final TabController _tab = TabController(length: 3, vsync: this);
+  late final TabController _tab =
+      TabController(length: 3, vsync: this, initialIndex: widget.initialTab);
 
   String get _myUid => FirebaseAuth.instance.currentUser?.uid ?? '';
 
@@ -483,20 +488,61 @@ class _FriendsSearchPageState extends State<FriendsSearchPage>
               );
             }
             final users = prof.data!;
-            return ListView.separated(
-              padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
-              itemCount: users.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 8),
-              itemBuilder: (context, i) {
-                final u = users[i];
-                return _FriendTile(
-                  user: u,
-                  onOpenProfile: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => UserInfoPage(user: u)),
-                  ),
-                  onMessage: () => _openChatWith(u),
-                  onRemove: () => _confirmRemoveFriend(u),
+            return StreamBuilder<Set<String>>(
+              stream: _friendsSvc.watchFavoriteUids(_myUid),
+              builder: (context, favSnap) {
+                final favs = favSnap.data ?? const <String>{};
+                final favorites =
+                    users.where((u) => favs.contains(u.uid)).toList();
+                final others =
+                    users.where((u) => !favs.contains(u.uid)).toList();
+
+                Widget tile(UserModel u, bool isFav) => _FriendTile(
+                      user: u,
+                      isFavorite: isFav,
+                      onToggleFavorite: () => _friendsSvc.setFavorite(
+                        myUid: _myUid,
+                        friendUid: u.uid,
+                        favorite: !isFav,
+                      ),
+                      onOpenProfile: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) => UserInfoPage(user: u)),
+                      ),
+                      onMessage: () => _openChatWith(u),
+                      onRemove: () => _confirmRemoveFriend(u),
+                    );
+
+                return ListView(
+                  padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
+                  children: [
+                    if (favorites.isNotEmpty) ...[
+                      const _FriendsSectionTitle(
+                        icon: Icons.star_rounded,
+                        title: 'Избранные',
+                      ),
+                      const SizedBox(height: 8),
+                      for (final u in favorites) ...[
+                        tile(u, true),
+                        const SizedBox(height: 8),
+                      ],
+                      const SizedBox(height: 6),
+                    ],
+                    if (others.isNotEmpty) ...[
+                      if (favorites.isNotEmpty) ...[
+                        const _FriendsSectionTitle(
+                          icon: Icons.group_rounded,
+                          title: 'Все друзья',
+                        ),
+                        const SizedBox(height: 8),
+                      ],
+                      for (final u in others) ...[
+                        tile(u, false),
+                        const SizedBox(height: 8),
+                      ],
+                    ],
+                  ],
                 );
               },
             );
@@ -851,14 +897,46 @@ class _ActionButton extends StatelessWidget {
   }
 }
 
+class _FriendsSectionTitle extends StatelessWidget {
+  const _FriendsSectionTitle({required this.icon, required this.title});
+  final IconData icon;
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: Row(
+        children: [
+          Icon(icon, size: 16, color: scheme.primary),
+          const SizedBox(width: 6),
+          Text(
+            title,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: scheme.onSurface.withOpacity(0.72),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _FriendTile extends StatelessWidget {
   final UserModel user;
+  final bool isFavorite;
+  final VoidCallback onToggleFavorite;
   final VoidCallback onOpenProfile;
   final VoidCallback onMessage;
   final VoidCallback onRemove;
 
   const _FriendTile({
     required this.user,
+    required this.isFavorite,
+    required this.onToggleFavorite,
     required this.onOpenProfile,
     required this.onMessage,
     required this.onRemove,
@@ -877,14 +955,26 @@ class _FriendTile extends StatelessWidget {
       child: InkWell(
         onTap: onOpenProfile,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 12, 8, 12),
+          padding: const EdgeInsets.fromLTRB(12, 12, 4, 12),
           child: Row(
             children: [
-              _SafeAvatar(
-                url: hasAvatar ? user.avatarUrl : null,
-                radius: 24,
-                bg: scheme.primary.withOpacity(0.12),
-                fg: scheme.primary,
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  _SafeAvatar(
+                    url: hasAvatar ? user.avatarUrl : null,
+                    radius: 24,
+                    bg: scheme.primary.withOpacity(0.12),
+                    fg: scheme.primary,
+                  ),
+                  if (user.isOnlineNow)
+                    Positioned(
+                      right: -1,
+                      bottom: -1,
+                      child: OnlineDot(
+                          size: 13, borderColor: scheme.surfaceContainerHighest),
+                    ),
+                ],
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -927,6 +1017,18 @@ class _FriendTile extends StatelessWidget {
                         ),
                       ),
                   ],
+                ),
+              ),
+              IconButton(
+                tooltip: isFavorite
+                    ? 'Убрать из избранного'
+                    : 'В избранное',
+                onPressed: onToggleFavorite,
+                icon: Icon(
+                  isFavorite ? Icons.star_rounded : Icons.star_border_rounded,
+                  color: isFavorite
+                      ? const Color(0xFFFFC042)
+                      : scheme.onSurface.withOpacity(0.45),
                 ),
               ),
               IconButton(

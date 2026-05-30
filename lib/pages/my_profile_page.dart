@@ -5,16 +5,26 @@ import 'package:dating_app/models/user_model.dart';
 import 'package:dating_app/pages/music/album_picker_page.dart';
 import 'package:dating_app/pages/subscription/paywall_page.dart';
 import 'package:dating_app/pages/blocked_users_page.dart';
+import 'package:dating_app/pages/friends_search_page.dart';
 import 'package:dating_app/pages/verification_page.dart';
 import 'package:dating_app/services/auth_service.dart';
 import 'package:dating_app/services/firestore_service.dart';
+import 'dart:io';
+import 'dart:typed_data';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import 'package:dating_app/services/account_service.dart';
+import 'package:dating_app/services/image_moderation_service.dart';
+import 'package:dating_app/services/moderation_service.dart';
+import 'package:dating_app/utils/gif_utils.dart';
 import 'package:dating_app/services/image_picker_service.dart';
+import 'package:dating_app/widgets/image_rejected_dialog.dart';
 import 'package:dating_app/services/storage_service.dart';
 import 'package:dating_app/services/username_service.dart';
 import 'package:dating_app/theme/app_colors.dart';
 import 'package:dating_app/theme/theme_controller.dart';
 import 'package:dating_app/widgets/image_cropper_page.dart';
 import 'package:dating_app/widgets/privacy_settings_section.dart';
+import 'package:dating_app/services/privacy_service.dart';
 import 'package:dating_app/widgets/sun_moon_toggle.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -72,7 +82,43 @@ class _MyProfilePageState extends State<MyProfilePage> {
     return false;
   }
 
-  void _showImageSourceDialog(Function(ImageSource) onSourceSelected) {
+  /// Проверка изображения через Cloud Vision SafeSearch перед загрузкой.
+  /// Возвращает true, если можно загружать.
+  Future<bool> _passesModeration(dynamic image) async {
+    final res = await ImageModerationService.instance.check(image);
+    if (!res.allowed) {
+      // Фиксируем предупреждение; на 3-м — автобан на 48 часов.
+      final uid = currentUser?.uid;
+      var banned = false;
+      if (uid != null) {
+        final mod = ModerationService();
+        banned = await mod.registerNsfwWarn(uid);
+        mod.logImageModeration(
+          uid: uid,
+          source: 'client',
+          category: res.category,
+          reason: res.reason,
+          banned: banned,
+        );
+      }
+      if (!mounted) return false;
+      if (banned) {
+        _toast('Аккаунт заблокирован на 48 часов', isError: true);
+        // Выкидываем из аккаунта: при следующем входе покажется бан-экран.
+        Navigator.of(context, rootNavigator: true)
+            .popUntil((r) => r.isFirst);
+        await FirebaseAuth.instance.signOut();
+        return false;
+      }
+      _toast('Фото не принято', isError: true);
+      await showImageRejectedDialog(context, reason: res.reason);
+      return false;
+    }
+    return true;
+  }
+
+  void _showImageSourceDialog(Function(ImageSource) onSourceSelected,
+      {VoidCallback? onGif}) {
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
@@ -124,6 +170,37 @@ class _MyProfilePageState extends State<MyProfilePage> {
                     onSourceSelected(ImageSource.camera);
                   },
                 ),
+                if (onGif != null)
+                  ListTile(
+                    leading: const Icon(Icons.gif_box_rounded,
+                        color: Color(0xFFFFC042)),
+                    title: const Text('GIF'),
+                    subtitle: const Text('анимация в шапку, до 10 сек'),
+                    trailing: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(colors: [
+                          Color(0xFFFFC042),
+                          Color(0xFFFF8A3D),
+                        ]),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: const Text(
+                        'PRO',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.5,
+                        ),
+                      ),
+                    ),
+                    onTap: () {
+                      Navigator.pop(context);
+                      onGif();
+                    },
+                  ),
                 const SizedBox(height: 8),
               ],
             ),
@@ -146,10 +223,16 @@ class _MyProfilePageState extends State<MyProfilePage> {
           title: 'Фото профиля',
         );
         if (image != null) {
+          if (!await _passesModeration(image)) return;
           final url =
               await _storageService.uploadUserPhoto(currentUser!.uid, image);
           if (url != null) {
             await _firestoreService.updateUserAvatar(currentUser!.uid, url);
+            // Помечаем, что аватар прошёл проверку компьютерным зрением.
+            await FirebaseFirestore.instance
+                .collection('users')
+                .doc(currentUser!.uid)
+                .update({'avatarModerated': true});
             _toast('Фото профиля обновлено');
           }
         }
@@ -161,11 +244,51 @@ class _MyProfilePageState extends State<MyProfilePage> {
     });
   }
 
+  Future<void> _pickAndUploadCoverGif() async {
+    if (currentUser == null) return;
+    // GIF в шапку — только Pro (как и кастомная шапка).
+    if (!await _ensureEntitled((e) => e.canCustomizeProfile)) return;
+    setState(() => _isUploadingBanner = true);
+    try {
+      final picked = await _imagePickerService.pickGif();
+      if (picked == null) return;
+      if (picked == ImagePickerService.notGifSentinel) {
+        _toast('Это не GIF. Выберите анимированный файл .gif', isError: true);
+        return;
+      }
+      // Строгая проверка длительности: парсим задержки кадров GIF.
+      final Uint8List gifBytes =
+          picked is File ? await picked.readAsBytes() : picked as Uint8List;
+      final seconds = GifUtils.durationSeconds(gifBytes);
+      if (seconds > 10.0) {
+        _toast(
+            'GIF длиннее 10 секунд (${seconds.toStringAsFixed(1)} с). '
+            'Выберите короче.',
+            isError: true);
+        return;
+      }
+      if (!await _passesModeration(picked)) return;
+      final url =
+          await _storageService.uploadUserPhoto(currentUser!.uid, picked);
+      if (url != null) {
+        await FirebaseFirestore.instance
+            .collection('users')
+            .doc(currentUser!.uid)
+            .update({'coverImageUrl': url});
+        _toast('GIF-шапка обновлена');
+      }
+    } catch (e) {
+      _toast('Ошибка: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _isUploadingBanner = false);
+    }
+  }
+
   Future<void> _pickAndUploadBanner() async {
     if (currentUser == null) return;
     // Кастомная шапка профиля — только Pro.
     if (!await _ensureEntitled((e) => e.canCustomizeProfile)) return;
-    _showImageSourceDialog((source) async {
+    _showImageSourceDialog(onGif: _pickAndUploadCoverGif, (source) async {
       setState(() => _isUploadingBanner = true);
       try {
         final image = await _imagePickerService.pickAndCrop(
@@ -176,6 +299,7 @@ class _MyProfilePageState extends State<MyProfilePage> {
           title: 'Шапка профиля',
         );
         if (image != null) {
+          if (!await _passesModeration(image)) return;
           final url =
               await _storageService.uploadUserPhoto(currentUser!.uid, image);
           if (url != null) {
@@ -227,6 +351,7 @@ class _MyProfilePageState extends State<MyProfilePage> {
           title: 'Фото в альбом',
         );
         if (image != null) {
+          if (!await _passesModeration(image)) return;
           final url =
               await _storageService.uploadUserPhoto(currentUser!.uid, image);
           if (url != null) {
@@ -349,6 +474,137 @@ class _MyProfilePageState extends State<MyProfilePage> {
             isError ? AppColors.error : scheme.inverseSurface,
       ),
     );
+  }
+
+  // ── Данные и аккаунт (GDPR) ──────────────────────────────────────────
+  Widget _buildDataAndAccountCard() {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      decoration: BoxDecoration(
+        color: scheme.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Theme.of(context).dividerColor),
+      ),
+      child: Column(
+        children: [
+          ListTile(
+            leading: Icon(Icons.download_rounded, color: scheme.primary),
+            title: const Text('Скачать мои данные'),
+            subtitle: const Text('Экспорт профиля в формате JSON'),
+            onTap: _exportMyData,
+          ),
+          Divider(height: 1, color: Theme.of(context).dividerColor),
+          ListTile(
+            leading: const Icon(Icons.delete_forever_rounded,
+                color: AppColors.error),
+            title: const Text('Удалить аккаунт',
+                style: TextStyle(color: AppColors.error)),
+            subtitle: const Text('Удаляет профиль, фото и доступ навсегда'),
+            onTap: _deleteAccountFlow,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _exportMyData() async {
+    final uid = currentUser?.uid;
+    if (uid == null) return;
+    _toast('Готовим данные…');
+    final json = await AccountService().exportData(uid);
+    if (!mounted) return;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Мои данные'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: SelectableText(
+              json,
+              style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: json));
+              Navigator.pop(ctx);
+              _toast('Скопировано в буфер обмена');
+            },
+            child: const Text('Копировать'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Закрыть'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _deleteAccountFlow() async {
+    final passCtrl = TextEditingController();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Удалить аккаунт?'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Это действие необратимо: профиль, фотографии и доступ будут '
+              'удалены навсегда. Для подтверждения введите пароль.',
+              style: TextStyle(fontSize: 13.5, height: 1.4),
+            ),
+            const SizedBox(height: 14),
+            TextField(
+              controller: passCtrl,
+              obscureText: true,
+              decoration: const InputDecoration(
+                hintText: 'Пароль',
+                prefixIcon: Icon(Icons.lock_outline_rounded, size: 20),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Отмена'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.error,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Удалить'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    final password = passCtrl.text.trim();
+    if (password.isEmpty) {
+      _toast('Введите пароль', isError: true);
+      return;
+    }
+    try {
+      _toast('Удаление аккаунта…');
+      await AccountService().deleteAccount(password: password);
+      // После удаления authState переключит на экран входа автоматически.
+    } on FirebaseAuthException catch (e) {
+      _toast(
+          e.code == 'wrong-password' || e.code == 'invalid-credential'
+              ? 'Неверный пароль'
+              : 'Не удалось удалить: ${e.message}',
+          isError: true);
+    } catch (e) {
+      _toast('Не удалось удалить: $e', isError: true);
+    }
   }
 
   @override
@@ -509,7 +765,33 @@ class _MyProfilePageState extends State<MyProfilePage> {
             ),
           ),
           const SizedBox(height: 4),
-          _buildUsernameChip(user),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _buildUsernameChip(user),
+              const SizedBox(width: 8),
+              _OnlineToggleChip(uid: user.uid),
+            ],
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => const FriendsSearchPage(initialTab: 2),
+              ),
+            ),
+            icon: const Icon(Icons.group_rounded, size: 18),
+            style: OutlinedButton.styleFrom(
+              foregroundColor: scheme.onSurface,
+              side: BorderSide(color: scheme.onSurface.withOpacity(0.15)),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12)),
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            ),
+            label: const Text('Мои друзья'),
+          ),
           const SizedBox(height: 16),
         ],
       ),
@@ -760,6 +1042,8 @@ class _MyProfilePageState extends State<MyProfilePage> {
         _buildBlockedCard(),
         const SizedBox(height: 12),
         _buildThemeToggleCard(),
+        const SizedBox(height: 12),
+        _buildDataAndAccountCard(),
       ],
     );
   }
@@ -1760,6 +2044,75 @@ class _ProfileTabBar extends StatelessWidget implements PreferredSizeWidget {
           Tab(text: 'Музыка'),
         ],
       ),
+    );
+  }
+}
+
+/// Чип-переключатель статуса «в сети» рядом с ником в своём профиле.
+class _OnlineToggleChip extends StatelessWidget {
+  const _OnlineToggleChip({required this.uid});
+  final String uid;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final service = PrivacyService();
+    return StreamBuilder<PrivacySettings>(
+      stream: service.watch(uid),
+      initialData: const PrivacySettings(),
+      builder: (context, snap) {
+        final on = snap.data?.showOnline ?? true;
+        return InkWell(
+          borderRadius: BorderRadius.circular(20),
+          onTap: () => service.update(
+            uid,
+            (snap.data ?? const PrivacySettings()).copyWith(showOnline: !on),
+          ),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            decoration: BoxDecoration(
+              color: on
+                  ? const Color(0xFF2EE6A1).withOpacity(0.14)
+                  : scheme.surfaceContainerHighest,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    color: on
+                        ? const Color(0xFF2EE6A1)
+                        : scheme.onSurface.withOpacity(0.35),
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 5),
+                Text(
+                  on ? 'В сети' : 'Скрыт',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: on
+                        ? const Color(0xFF18A86B)
+                        : scheme.onSurface.withOpacity(0.6),
+                  ),
+                ),
+                const SizedBox(width: 3),
+                Icon(
+                  on ? Icons.check_rounded : Icons.visibility_off_rounded,
+                  size: 12,
+                  color: on
+                      ? const Color(0xFF18A86B)
+                      : scheme.onSurface.withOpacity(0.5),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }

@@ -196,8 +196,9 @@ class FirestoreService {
       final swipedUserIds =
           swipesSnapshot.docs.map((doc) => doc.id).toSet();
 
-      final hidden =
-          await ModerationService().fetchHiddenUids(currentUserId);
+      final mod = ModerationService();
+      final hidden = await mod.fetchHiddenUids(currentUserId);
+      final shadowed = await mod.fetchShadowBannedUids();
 
       // Кто уже лайкнул меня — таким даём буст (взаимный интерес).
       final likedMeUids = await _fetchIncomingLikeSenderIds(currentUserId);
@@ -217,6 +218,7 @@ class FirestoreService {
         if (doc.id == currentUserId) continue;
         if (swipedUserIds.contains(doc.id)) continue;
         if (hidden.contains(doc.id)) continue;
+        if (shadowed.contains(doc.id)) continue;
 
         final data = doc.data();
         final name = (data['name'] as String?)?.trim() ?? '';
@@ -273,27 +275,27 @@ class FirestoreService {
   // ──────────────────────────────────────────────────────────────────
   // АЛГОРИТМ ПОДБОРА SPARK 2.0 — живой, адаптивный и двусторонний
   //
-  //   Score = 100 · Affinity · Reciprocity · Freshness · Exploration
+  //   Score = 100 · Affinity · Freshness · Exploration
   //
-  // 1) Affinity — совместимость по 6 метрикам, но веса ПЕРСОНАЛЬНЫЕ:
-  //    базовый приор смешивается с выученными предпочтениями (me.taste),
-  //    которые копятся из истории лайков. Лента подстраивается под человека.
-  // 2) Reciprocity — вероятность взаимности: близость ELO-привлекательности
-  //    (desirability), щедрость кандидата на лайки и готовый лайк в мою
-  //    сторону. Подбор двусторонний (как Gale–Shapley / Hinge).
-  // 3) Freshness — временный буст новым анкетам, чтобы они не тонули.
-  // 4) Exploration — «разведка» с затуханием: новичку больше разнообразия
-  //    (Thompson-подобно), опытному — точнее эксплуатируем его вкус.
+  // 1) Affinity — совместимость по метрикам (возраст, интересы/музыка, гео,
+  //    активность, верификация, заполненность, взаимный лайк), но веса
+  //    ПЕРСОНАЛЬНЫЕ: базовый приор смешивается с выученными предпочтениями
+  //    (me.taste), которые копятся из истории лайков. Лента подстраивается
+  //    под каждого человека. Без ELO/рейтингов привлекательности.
+  // 2) Freshness — временный буст новым анкетам, чтобы они не тонули.
+  // 3) Exploration — «разведка» с затуханием: новичку больше разнообразия,
+  //    опытному — точнее эксплуатируем его вкус.
   // ──────────────────────────────────────────────────────────────────
 
   /// Базовые приоры важности метрик до персонализации. Σ = 1.0.
   static const Map<String, double> _basePrior = {
-    'geo': 0.24,
-    'age': 0.18,
-    'music': 0.16,
-    'activity': 0.12,
-    'verify': 0.10,
-    'complete': 0.20,
+    'geo': 0.22,
+    'age': 0.20,
+    'music': 0.18, // общие интересы (любимые альбомы)
+    'activity': 0.10,
+    'verify': 0.08,
+    'complete': 0.12,
+    'mutual': 0.10, // уже лайкнул меня
   };
 
   double _scoreProfile({
@@ -309,6 +311,7 @@ class FirestoreService {
       'activity': _activityScore(other),
       'verify': other.hasVerificationBadge ? 1.0 : 0.5,
       'complete': _completenessScore(other),
+      'mutual': likedMe ? 1.0 : 0.0,
     };
 
     // 1) Affinity с персональными весами.
@@ -317,14 +320,13 @@ class FirestoreService {
     weights.forEach((k, w) => affinity += w * (metrics[k] ?? 0));
     affinity = affinity.clamp(0.0, 1.0);
 
-    // 2) Reciprocity, 3) Freshness, 4) Exploration.
-    final reciprocity = _reciprocity(me, other, likedMe);
+    // 2) Freshness, 3) Exploration.
     final freshness = _freshness(other);
     final swipes = me?.swipeCount ?? 0;
     final eps = 0.35 / (1 + swipes / 40.0);
     final exploration = 1 + (rng.nextDouble() * 2 - 1) * eps;
 
-    final score = 100 * affinity * reciprocity * freshness * exploration;
+    final score = 100 * affinity * freshness * exploration;
     return score.clamp(0.0, 100.0);
   }
 
@@ -344,16 +346,6 @@ class FirestoreService {
     });
     if (sum <= 0) return _basePrior;
     return raw.map((k, v) => MapEntry(k, v / sum));
-  }
-
-  /// Вероятность взаимности: ELO-близость + щедрость кандидата + готовый лайк.
-  double _reciprocity(UserModel? me, UserModel other, bool likedMe) {
-    if (likedMe) return 1.7; // уже лайкнул меня — почти гарантированный матч
-    final myElo = me?.desirability ?? 1000.0;
-    final closeness = math.exp(-(myElo - other.desirability).abs() / 250.0);
-    final openness = other.likeRate.clamp(0.0, 1.0);
-    final r = 0.7 + 0.6 * closeness + 0.4 * openness;
-    return r.clamp(0.6, 1.7);
   }
 
   /// Буст новым анкетам (моложе недели), плавно затухает за ~5 дней.
@@ -434,8 +426,9 @@ class FirestoreService {
       final swipedUserIds =
           swipesSnapshot.docs.map((doc) => doc.id).toSet();
 
-      final hidden =
-          await ModerationService().fetchHiddenUids(currentUserId);
+      final mod = ModerationService();
+      final hidden = await mod.fetchHiddenUids(currentUserId);
+      final shadowed = await mod.fetchShadowBannedUids();
 
       Query<Map<String, dynamic>> q = _db
           .collection(_usersCollection)
@@ -451,6 +444,7 @@ class FirestoreService {
         if (doc.id == currentUserId) continue;
         if (swipedUserIds.contains(doc.id)) continue;
         if (hidden.contains(doc.id)) continue;
+        if (shadowed.contains(doc.id)) continue;
 
         final data = doc.data();
         final loc = data['location'];
@@ -527,58 +521,46 @@ class FirestoreService {
     }
   }
 
-  /// Обновляет ELO-привлекательность, избирательность и выученные
-  /// предпочтения после свайпа — это «живая» часть алгоритма SPARK 2.0.
+  /// Обновляет выученные предпочтения (taste) и счётчик свайпов после свайпа.
+  /// Пишет ТОЛЬКО в свой документ — это допускают правила безопасности.
+  /// Без ELO/рейтингов: учимся на том, кого пользователь лайкает.
   Future<void> _updateMatchSignals(
       String meId, String otherId, bool liked) async {
     try {
       final meRef = _db.collection(_usersCollection).doc(meId);
-      final otherRef = _db.collection(_usersCollection).doc(otherId);
-      final snaps = await Future.wait([meRef.get(), otherRef.get()]);
-      if (!snaps[0].exists || !snaps[1].exists) return;
-      final me = UserModel.fromFirestore(snaps[0]);
-      final other = UserModel.fromFirestore(snaps[1]);
-
-      // ELO: лайк — «победа» кандидата, пропуск — «поражение».
-      const k = 24.0;
-      final expected = 1 /
-          (1 + math.pow(10, (me.desirability - other.desirability) / 400));
-      final outcome = liked ? 1.0 : 0.0;
-      final newOtherElo = other.desirability + k * (outcome - expected);
-
-      // Моя избирательность (EMA) и счётчик свайпов.
-      const alpha = 0.1;
-      final newLikeRate =
-          me.likeRate * (1 - alpha) + (liked ? 1.0 : 0.0) * alpha;
+      final meSnap = await meRef.get();
+      if (!meSnap.exists) return;
+      final me = UserModel.fromFirestore(meSnap);
 
       final myUpdates = <String, dynamic>{
         'swipeCount': me.swipeCount + 1,
-        'likeRate': newLikeRate,
       };
 
       // Учимся на лайках: двигаем taste к метрикам того, кого лайкнули.
       if (liked) {
-        final metrics = {
-          'geo': _geoScore(me.location, other.location),
-          'age': _ageScore(me.age, other.age),
-          'music': _musicScore(me.favoriteAlbums, other.favoriteAlbums),
-          'activity': _activityScore(other),
-          'verify': other.hasVerificationBadge ? 1.0 : 0.5,
-          'complete': _completenessScore(other),
-        };
-        const tasteAlpha = 0.15;
-        final taste = Map<String, double>.from(me.taste);
-        metrics.forEach((key, val) {
-          final prev = taste[key] ?? 0.5;
-          taste[key] = prev * (1 - tasteAlpha) + val * tasteAlpha;
-        });
-        myUpdates['taste'] = taste;
+        final otherSnap =
+            await _db.collection(_usersCollection).doc(otherId).get();
+        if (otherSnap.exists) {
+          final other = UserModel.fromFirestore(otherSnap);
+          final metrics = {
+            'geo': _geoScore(me.location, other.location),
+            'age': _ageScore(me.age, other.age),
+            'music': _musicScore(me.favoriteAlbums, other.favoriteAlbums),
+            'activity': _activityScore(other),
+            'verify': other.hasVerificationBadge ? 1.0 : 0.5,
+            'complete': _completenessScore(other),
+          };
+          const tasteAlpha = 0.15;
+          final taste = Map<String, double>.from(me.taste);
+          metrics.forEach((key, val) {
+            final prev = taste[key] ?? 0.5;
+            taste[key] = prev * (1 - tasteAlpha) + val * tasteAlpha;
+          });
+          myUpdates['taste'] = taste;
+        }
       }
 
-      await Future.wait([
-        meRef.set(myUpdates, SetOptions(merge: true)),
-        otherRef.set({'desirability': newOtherElo}, SetOptions(merge: true)),
-      ]);
+      await meRef.set(myUpdates, SetOptions(merge: true));
     } catch (e) {
       AppLogger.w(_tag, 'updateMatchSignals failed: $e');
     }
@@ -845,6 +827,101 @@ class FirestoreService {
       AppLogger.e(_tag, 'sendImageMessage failed', error: e, stackTrace: st);
       rethrow;
     }
+  }
+
+  /// Удалить чат: чистим сообщения (best-effort) и сам документ чата.
+  Future<void> deleteChat(String chatId) async {
+    try {
+      final msgs = await _db
+          .collection(_chatsCollection)
+          .doc(chatId)
+          .collection(_messagesCollection)
+          .limit(400)
+          .get();
+      for (var i = 0; i < msgs.docs.length; i += 400) {
+        final end =
+            (i + 400 < msgs.docs.length) ? i + 400 : msgs.docs.length;
+        final batch = _db.batch();
+        for (var j = i; j < end; j++) {
+          batch.delete(msgs.docs[j].reference);
+        }
+        await batch.commit();
+      }
+      await _db.collection(_chatsCollection).doc(chatId).delete();
+    } catch (e, st) {
+      AppLogger.e(_tag, 'deleteChat failed', error: e, stackTrace: st);
+      rethrow;
+    }
+  }
+
+  /// Отметить/снять статус «печатает…» в чате.
+  Future<void> setTyping(
+      String chatId, String uid, bool typing) async {
+    try {
+      await _db.collection(_chatsCollection).doc(chatId).set({
+        'typing': {
+          uid: typing ? FieldValue.serverTimestamp() : FieldValue.delete(),
+        }
+      }, SetOptions(merge: true));
+    } catch (_) {}
+  }
+
+  /// Поток: печатает ли собеседник [otherUid] прямо сейчас (свежее 5 секунд).
+  Stream<bool> watchTyping(String chatId, String otherUid) {
+    return _db.collection(_chatsCollection).doc(chatId).snapshots().map((doc) {
+      final typing = doc.data()?['typing'];
+      if (typing is! Map) return false;
+      final ts = typing[otherUid];
+      if (ts is! Timestamp) return false;
+      return DateTime.now().difference(ts.toDate()).inSeconds < 5;
+    });
+  }
+
+  /// Скрыть чат только у себя (как «удалить у меня»). У собеседника остаётся.
+  Future<void> hideChatForMe(
+      {required String myUid, required String chatId}) async {
+    await _db
+        .collection(_usersCollection)
+        .doc(myUid)
+        .collection('hiddenChats')
+        .doc(chatId)
+        .set({'at': FieldValue.serverTimestamp()});
+  }
+
+  Stream<Set<String>> watchHiddenChatIds(String myUid) {
+    return _db
+        .collection(_usersCollection)
+        .doc(myUid)
+        .collection('hiddenChats')
+        .snapshots()
+        .map((q) => q.docs.map((d) => d.id).toSet());
+  }
+
+  /// Избранные чаты (закреп) — хранятся у меня: users/{me}/chatFavorites/{chatId}.
+  Future<void> setChatFavorite({
+    required String myUid,
+    required String chatId,
+    required bool favorite,
+  }) async {
+    final ref = _db
+        .collection(_usersCollection)
+        .doc(myUid)
+        .collection('chatFavorites')
+        .doc(chatId);
+    if (favorite) {
+      await ref.set({'at': FieldValue.serverTimestamp()});
+    } else {
+      await ref.delete();
+    }
+  }
+
+  Stream<Set<String>> watchFavoriteChatIds(String myUid) {
+    return _db
+        .collection(_usersCollection)
+        .doc(myUid)
+        .collection('chatFavorites')
+        .snapshots()
+        .map((q) => q.docs.map((d) => d.id).toSet());
   }
 
   Future<void> deleteMessage({

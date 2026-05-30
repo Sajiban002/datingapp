@@ -104,6 +104,21 @@ service cloud.firestore {
       allow read, write: if isUser(userId);
     }
 
+    // Избранные чаты (закреп) — только владелец.
+    match /users/{userId}/chatFavorites/{chatId} {
+      allow read, write: if isUser(userId);
+    }
+
+    // Скрытые («удалённые у себя») чаты — только владелец.
+    match /users/{userId}/hiddenChats/{chatId} {
+      allow read, write: if isUser(userId);
+    }
+
+    // Устройства входа (отслеживание новых устройств) — только владелец.
+    match /users/{userId}/devices/{deviceId} {
+      allow read, write: if isUser(userId);
+    }
+
     match /users/{userId}/likes/{likedUid} {
       allow read, write: if isUser(userId);
     }
@@ -219,6 +234,25 @@ service cloud.firestore {
       allow create: if isSignedIn()
                     && request.resource.data.reporterUid == request.auth.uid;
       allow update, delete: if isAdmin();
+    }
+
+    // --------------------------- журнал модерации фото -----------------
+    // Пишут клиент (при блокировке) и Cloud Function. Читает только админ.
+    match /moderation_logs/{id} {
+      allow read:   if isAdmin();
+      allow create: if isSignedIn();
+      allow update, delete: if isAdmin();
+    }
+
+    // --------------------------- счётчик жалоб / теневой бан -----------
+    //
+    // report_counts/{uid} = { count, shadowed, updatedAt }.
+    // Любой авторизованный может инкрементировать счётчик при жалобе
+    // (транзакция read+write). Читают все — лента исключает shadowed.
+    // Снять теневой бан может админ (или сам инкремент при сбросе).
+    match /report_counts/{uid} {
+      allow read:  if isSignedIn();
+      allow write: if isSignedIn();
     }
   }
 }

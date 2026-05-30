@@ -60,6 +60,12 @@ class UserModel {
   final DateTime? lastActive;
   final bool isOnline;
 
+  /// Хочет ли пользователь показывать статус «в сети» (приватность).
+  final bool showOnline;
+
+  /// Аватар прошёл авто-проверку компьютерным зрением (SafeSearch).
+  final bool avatarModerated;
+
   final bool isVerified;
   final VerificationStatus verificationStatus;
   final DateTime? verificationSubmittedAt;
@@ -109,6 +115,8 @@ class UserModel {
     this.createdAt,
     this.lastActive,
     this.isOnline = false,
+    this.showOnline = true,
+    this.avatarModerated = false,
     this.isVerified = false,
     this.verificationStatus = VerificationStatus.notSubmitted,
     this.verificationSubmittedAt,
@@ -142,6 +150,17 @@ class UserModel {
 
   bool get isPlus => activeTier.atLeast(SubscriptionTier.plus);
   bool get isPro => activeTier == SubscriptionTier.pro;
+
+  /// Честный статус «в сети»: учитывает приватность (showOnline), флаг
+  /// присутствия и свежесть последней активности (≤ 2 минут). Если приложение
+  /// убили без сброса флага — устаревший lastActive вернёт «офлайн».
+  bool get isOnlineNow {
+    if (!showOnline) return false;
+    if (!isOnline) return false;
+    final la = lastActive;
+    if (la == null) return false;
+    return DateTime.now().difference(la) < const Duration(minutes: 2);
+  }
 
   String get nameAndAge =>
       name != null && age != null ? '$name, $age' : name ?? 'Без имени';
@@ -190,6 +209,10 @@ class UserModel {
       createdAt: (data['createdAt'] as Timestamp?)?.toDate(),
       lastActive: (data['lastActive'] as Timestamp?)?.toDate(),
       isOnline: data['isOnline'] ?? false,
+      showOnline: (data['privacy'] is Map)
+          ? (data['privacy']['showOnline'] != false)
+          : true,
+      avatarModerated: data['avatarModerated'] == true,
       isVerified: data['isVerified'] ?? false,
       verificationStatus: data['verificationStatus'] != null
           ? VerificationStatus.values.firstWhere(
@@ -274,6 +297,8 @@ class UserModel {
     DateTime? createdAt,
     DateTime? lastActive,
     bool? isOnline,
+    bool? showOnline,
+    bool? avatarModerated,
     bool? isVerified,
     VerificationStatus? verificationStatus,
     DateTime? verificationSubmittedAt,
@@ -306,6 +331,8 @@ class UserModel {
       createdAt: createdAt ?? this.createdAt,
       lastActive: lastActive ?? this.lastActive,
       isOnline: isOnline ?? this.isOnline,
+      showOnline: showOnline ?? this.showOnline,
+      avatarModerated: avatarModerated ?? this.avatarModerated,
       isVerified: isVerified ?? this.isVerified,
       verificationStatus: verificationStatus ?? this.verificationStatus,
       verificationSubmittedAt:

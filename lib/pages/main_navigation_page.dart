@@ -4,6 +4,8 @@ import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dating_app/models/call_model.dart';
 import 'package:dating_app/models/chat_model.dart';
+import 'package:dating_app/models/user_model.dart';
+import 'package:dating_app/services/friends_service.dart';
 import 'package:dating_app/pages/call_page.dart';
 import 'package:dating_app/pages/chat_list_page.dart';
 import 'package:dating_app/pages/chat_page.dart';
@@ -45,6 +47,13 @@ class _MainNavigationPageState extends State<MainNavigationPage> {
   final CallService _callService = CallService();
   final FirestoreService _firestoreService = FirestoreService();
   final MuteService _muteService = MuteService();
+  final FriendsService _friendsService = FriendsService();
+
+  // Отслеживание присутствия избранных друзей для всплывающего «в сети».
+  StreamSubscription<Set<String>>? _favSub;
+  final Map<String, StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>>
+      _favPresenceSubs = {};
+  final Map<String, bool> _favOnline = {};
 
   
   
@@ -64,6 +73,7 @@ class _MainNavigationPageState extends State<MainNavigationPage> {
     _listenNotifications();
     _listenIncomingCalls();
     _listenChatsForBanners();
+    _listenFavoritesPresence();
   }
 
   @override
@@ -72,9 +82,63 @@ class _MainNavigationPageState extends State<MainNavigationPage> {
     _incomingCallSub?.cancel();
     _chatsSub?.cancel();
     _mutedSub?.cancel();
+    _favSub?.cancel();
+    for (final s in _favPresenceSubs.values) {
+      s.cancel();
+    }
+    _favPresenceSubs.clear();
     _callService.dispose();
     _mapTabActive.dispose();
     super.dispose();
+  }
+
+  /// Подписка на присутствие избранных друзей: когда избранный друг заходит
+  /// в сеть, показываем всплывающее сообщение «… сейчас в сети».
+  void _listenFavoritesPresence() {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return;
+    _favSub = _friendsService.watchFavoriteUids(uid).listen((favs) {
+      // Отписываемся от тех, кто больше не в избранном.
+      for (final id in _favPresenceSubs.keys.toList()) {
+        if (!favs.contains(id)) {
+          _favPresenceSubs.remove(id)?.cancel();
+          _favOnline.remove(id);
+        }
+      }
+      // Подписываемся на новых избранных.
+      for (final id in favs) {
+        if (_favPresenceSubs.containsKey(id)) continue;
+        var first = true;
+        _favPresenceSubs[id] = FirebaseFirestore.instance
+            .collection('users')
+            .doc(id)
+            .snapshots()
+            .listen((doc) {
+          if (!doc.exists) return;
+          final u = UserModel.fromFirestore(doc);
+          final online = u.isOnlineNow;
+          final prev = _favOnline[id] ?? false;
+          _favOnline[id] = online;
+          if (first) {
+            first = false; // базовое состояние — без уведомления
+            return;
+          }
+          if (online && !prev) {
+            InAppBanner.show(BannerPayload(
+              throttleKey: 'fav_online_$id',
+              title: u.name ?? 'Друг',
+              body: 'сейчас в сети',
+              avatarUrl: u.avatarUrl,
+              icon: Icons.circle,
+              accentColor: const Color(0xFF2EE6A1),
+              onTap: () => InAppBanner.navigatorKey.currentState?.push(
+                MaterialPageRoute(builder: (_) => UserInfoPage(user: u)),
+              ),
+            ));
+          }
+        });
+      }
+    });
   }
 
   void _listenIncomingCalls() {

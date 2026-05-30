@@ -49,6 +49,30 @@ class ImagePickerService {
     return _pick(ImageSource.camera);
   }
 
+  /// Выбор GIF без пересжатия (иначе анимация теряется).
+  /// Возвращает File (mobile) или Uint8List (web), либо null.
+  Future<dynamic> pickGif() async {
+    if (!await _requestGalleryPermission()) return null;
+    try {
+      // Без maxWidth/maxHeight/imageQuality — иначе image_picker пересжимает
+      // и анимация GIF теряется.
+      final picked = await _picker.pickImage(source: ImageSource.gallery);
+      if (picked == null) return null;
+      final isGif = picked.name.toLowerCase().endsWith('.gif') ||
+          picked.mimeType == 'image/gif';
+      if (!isGif) return notGifSentinel;
+      if (kIsWeb) {
+        return Uint8List.fromList(await picked.readAsBytes());
+      }
+      return File(picked.path);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Маркер «выбран не-GIF файл».
+  static const Object notGifSentinel = 'NOT_GIF';
+
   Future<dynamic> _pick(ImageSource source) async {
     try {
       final picked = await _picker.pickImage(

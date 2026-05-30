@@ -231,6 +231,84 @@ class ModerationService {
     };
   }
 
+  /// Порог предупреждений за NSFW-фото до автобана.
+  static const int nsfwBanThreshold = 3;
+
+  /// Жалоба на конкретное сообщение в чате. Сохраняется в ту же коллекцию
+  /// `reports`, что и жалобы на пользователей, но с привязкой к сообщению.
+  Future<void> reportMessage({
+    required String reporterUid,
+    required String reportedUid,
+    required String chatId,
+    required String messageId,
+    String? messageText,
+  }) async {
+    await _db.collection(_reports).add({
+      'reporterUid': reporterUid,
+      'reportedUid': reportedUid,
+      'reason': 'inappropriate_message',
+      'type': 'message',
+      'chatId': chatId,
+      'messageId': messageId,
+      if (messageText != null && messageText.trim().isNotEmpty)
+        'messageText': messageText.trim(),
+      'status': 'pending',
+      'createdAt': FieldValue.serverTimestamp(),
+    });
+  }
+
+  /// Журнал событий модерации изображений — виден в админ-панели.
+  Future<void> logImageModeration({
+    required String uid,
+    required String source, // 'client' | 'server'
+    String? category,
+    String? reason,
+    bool banned = false,
+  }) async {
+    try {
+      await _db.collection('moderation_logs').add({
+        'uid': uid,
+        'source': source,
+        'category': category,
+        'reason': reason,
+        'banned': banned,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+    } catch (e) {
+      AppLogger.w(_tag, 'logImageModeration failed: $e');
+    }
+  }
+
+  /// Фиксирует предупреждение за попытку загрузить запрещённое фото.
+  /// Возвращает true, если после этого аккаунт автоматически забанен на 48 ч.
+  /// Счётчик и бан пишутся в собственный документ пользователя (правила это
+  /// разрешают), поэтому работает без бэкенда.
+  Future<bool> registerNsfwWarn(String uid) async {
+    try {
+      final ref = _db.collection(_users).doc(uid);
+      return await _db.runTransaction<bool>((tx) async {
+        final snap = await tx.get(ref);
+        final warns =
+            ((snap.data()?['nsfwWarns'] as num?)?.toInt() ?? 0) + 1;
+        final data = <String, dynamic>{'nsfwWarns': warns};
+        var banned = false;
+        if (warns >= nsfwBanThreshold) {
+          final until = DateTime.now().add(const Duration(hours: 48));
+          data['bannedUntil'] = Timestamp.fromDate(until);
+          data['banReason'] =
+              'Повторные попытки загрузить запрещённые изображения';
+          data['nsfwWarns'] = 0; // сбрасываем после бана
+          banned = true;
+        }
+        tx.set(ref, data, SetOptions(merge: true));
+        return banned;
+      });
+    } catch (e) {
+      AppLogger.w(_tag, 'registerNsfwWarn failed: $e');
+      return false;
+    }
+  }
+
   Future<void> reportUser({
     required String reporterUid,
     required String reportedUid,
@@ -255,36 +333,52 @@ class ModerationService {
       'kind': 'report_received',
       'title': 'Spark',
       'body': 'На вас поступила жалоба (${reason.displayName}). '
-          'После 3 жалоб аккаунт будет заблокирован на 48 часов.',
+          'Будьте вежливее с другими участниками.',
       'read': false,
       'createdAt': FieldValue.serverTimestamp(),
     });
 
-    final pending = await _db
-        .collection(_reports)
-        .where('reportedUid', isEqualTo: reportedUid)
-        .where('status', isEqualTo: 'pending')
-        .get();
-
-    if (pending.docs.length >= 3) {
-      final until = DateTime.now().add(const Duration(days: 2));
-      await _db.collection(_users).doc(reportedUid).update({
-        'bannedUntil': Timestamp.fromDate(until),
-        'banReason': 'Получено 3+ жалоб от пользователей',
+    // Счётчик жалоб + теневой бан. Используем отдельный документ
+    // report_counts/{uid} (доступен на запись любому авторизованному через
+    // транзакцию-инкремент) — это обходит ограничение правил на запись в
+    // чужой users/{uid} и не требует чтения защищённой коллекции reports.
+    try {
+      final ref = _db.collection(_reportCounts).doc(reportedUid);
+      await _db.runTransaction((tx) async {
+        final snap = await tx.get(ref);
+        final count = ((snap.data()?['count'] as num?)?.toInt() ?? 0) + 1;
+        tx.set(ref, {
+          'count': count,
+          // Теневой бан при большом числе жалоб: пользователь продолжает
+          // пользоваться приложением, но не показывается другим в ленте.
+          'shadowed': count >= _shadowBanThreshold,
+          'updatedAt': FieldValue.serverTimestamp(),
+        }, SetOptions(merge: true));
       });
-      await _db.collection('notifications').add({
-        'userId': reportedUid,
-        'kind': 'banned',
-        'title': 'Spark',
-        'body':
-            'Ваш аккаунт заблокирован на 48 часов из-за повторных жалоб.',
-        'read': false,
-        'createdAt': FieldValue.serverTimestamp(),
-      });
+    } catch (e) {
+      AppLogger.w(_tag, 'report count update failed: $e');
     }
 
     AppLogger.i(
         _tag, 'report($reporterUid → $reportedUid, ${reason.raw}) ok');
+  }
+
+  /// Сколько жалоб нужно для теневого бана.
+  static const int _shadowBanThreshold = 5;
+  static const String _reportCounts = 'report_counts';
+
+  /// UID пользователей в теневом бане (исключаются из ленты).
+  Future<Set<String>> fetchShadowBannedUids() async {
+    try {
+      final snap = await _db
+          .collection(_reportCounts)
+          .where('shadowed', isEqualTo: true)
+          .get();
+      return snap.docs.map((d) => d.id).toSet();
+    } catch (e) {
+      AppLogger.w(_tag, 'fetchShadowBannedUids failed: $e');
+      return <String>{};
+    }
   }
 
   Stream<QuerySnapshot<Map<String, dynamic>>> watchReports({String? status}) {

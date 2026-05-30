@@ -11,6 +11,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:dating_app/services/verification_service.dart';
 import 'package:dating_app/theme/app_colors.dart';
 import 'package:dating_app/utils/app_logger.dart';
+import 'package:dating_app/utils/screen_security.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
@@ -788,6 +789,7 @@ class _AutoPendingViewState extends State<_AutoPendingView> {
   @override
   void initState() {
     super.initState();
+    ScreenSecurity.enable(); // запрет скриншотов экрана верификации (документы)
     _loadEta();
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted) return;
@@ -817,6 +819,7 @@ class _AutoPendingViewState extends State<_AutoPendingView> {
 
   @override
   void dispose() {
+    ScreenSecurity.disable();
     _timer?.cancel();
     super.dispose();
   }

@@ -8,6 +8,8 @@ class PrivacySettings {
     this.allowCalls = true,
     this.allowPhotos = true,
     this.allowVoice = true,
+    this.showOnline = true,
+    this.showActivity = true,
   });
 
   final bool hideFromCards;
@@ -15,14 +17,23 @@ class PrivacySettings {
   final bool allowPhotos;
   final bool allowVoice;
 
+  /// Показывать ли другим статус «в сети». Если выключено — пользователь
+  /// всегда выглядит офлайн.
+  final bool showOnline;
+
+  /// Показывать ли индикатор «печатает…» собеседнику.
+  final bool showActivity;
+
   factory PrivacySettings.fromMap(Map<String, dynamic>? data) {
     final priv = data?['privacy'];
     if (priv is! Map) return const PrivacySettings();
     return PrivacySettings(
       hideFromCards: priv['hideFromCards'] == true,
-      allowCalls: priv['allowCalls'] != false, 
+      allowCalls: priv['allowCalls'] != false,
       allowPhotos: priv['allowPhotos'] != false,
       allowVoice: priv['allowVoice'] != false,
+      showOnline: priv['showOnline'] != false,
+      showActivity: priv['showActivity'] != false,
     );
   }
 
@@ -31,6 +42,8 @@ class PrivacySettings {
         'allowCalls': allowCalls,
         'allowPhotos': allowPhotos,
         'allowVoice': allowVoice,
+        'showOnline': showOnline,
+        'showActivity': showActivity,
       };
 
   PrivacySettings copyWith({
@@ -38,12 +51,16 @@ class PrivacySettings {
     bool? allowCalls,
     bool? allowPhotos,
     bool? allowVoice,
+    bool? showOnline,
+    bool? showActivity,
   }) {
     return PrivacySettings(
       hideFromCards: hideFromCards ?? this.hideFromCards,
       allowCalls: allowCalls ?? this.allowCalls,
       allowPhotos: allowPhotos ?? this.allowPhotos,
       allowVoice: allowVoice ?? this.allowVoice,
+      showOnline: showOnline ?? this.showOnline,
+      showActivity: showActivity ?? this.showActivity,
     );
   }
 }

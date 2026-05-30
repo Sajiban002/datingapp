@@ -123,6 +123,26 @@ class _PrivacySettingsSectionState extends State<PrivacySettingsSection>
                             ),
                             _divider(context),
                             _ToggleRow(
+                              icon: Icons.circle,
+                              title: 'Показывать статус «в сети»',
+                              subtitle:
+                                  'Если выключить — я всегда выгляжу офлайн',
+                              value: settings.showOnline,
+                              onChanged: (v) => _save(
+                                  uid, settings.copyWith(showOnline: v)),
+                            ),
+                            _divider(context),
+                            _ToggleRow(
+                              icon: Icons.keyboard_rounded,
+                              title: 'Показывать «печатает…»',
+                              subtitle:
+                                  'Собеседник видит, когда вы набираете текст',
+                              value: settings.showActivity,
+                              onChanged: (v) => _save(
+                                  uid, settings.copyWith(showActivity: v)),
+                            ),
+                            _divider(context),
+                            _ToggleRow(
                               icon: Icons.call_rounded,
                               title: 'Принимать звонки',
                               subtitle: 'Если выключить — мне нельзя звонить',

@@ -330,21 +330,41 @@ class _RoomsListPageState extends State<RoomsListPage> {
         if (rooms.isEmpty) {
           return _EmptyState(isSearch: _searchQuery.isNotEmpty);
         }
+
+        // Полные комнаты (где меня нет) уходят вниз под заголовок «ПОЛНЫЕ».
+        bool isFullForMe(RoomModel r) =>
+            r.isFull && !(myUid != null && r.participants.contains(myUid));
+        final available = rooms.where((r) => !isFullForMe(r)).toList();
+        final full = rooms.where(isFullForMe).toList();
+
+        Widget tile(RoomModel r) => _RoomTile(
+              room: r,
+              myUid: myUid,
+              onTap: () => _openRoom(r),
+              onLongPress: (rect) => _showRoomPreview(r, rect),
+            );
+
         return NotificationListener<OverscrollIndicatorNotification>(
           onNotification: (n) {
             n.disallowIndicator();
             return false;
           },
-          child: ListView.separated(
+          child: ListView(
             padding: const EdgeInsets.fromLTRB(12, 10, 12, 90),
-            itemCount: rooms.length,
-            separatorBuilder: (_, __) => const SizedBox(height: 10),
-            itemBuilder: (_, i) => _RoomTile(
-              room: rooms[i],
-              myUid: myUid,
-              onTap: () => _openRoom(rooms[i]),
-              onLongPress: (rect) => _showRoomPreview(rooms[i], rect),
-            ),
+            children: [
+              for (final r in available) ...[
+                tile(r),
+                const SizedBox(height: 10),
+              ],
+              if (full.isNotEmpty) ...[
+                const _RoomsSectionHeader(label: 'ПОЛНЫЕ'),
+                const SizedBox(height: 10),
+                for (final r in full) ...[
+                  Opacity(opacity: 0.6, child: tile(r)),
+                  const SizedBox(height: 10),
+                ],
+              ],
+            ],
           ),
         );
       },
@@ -588,6 +608,34 @@ class _RoomTileState extends State<_RoomTile> {
       parts.add(genderFilterLabel(room.genderFilter));
     }
     return parts.join(' · ');
+  }
+}
+
+class _RoomsSectionHeader extends StatelessWidget {
+  const _RoomsSectionHeader({required this.label});
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final muted = Theme.of(context).colorScheme.onSurface.withOpacity(0.45);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 6, 4, 0),
+      child: Row(
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 1,
+              color: muted,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(child: Divider(color: muted.withOpacity(0.4), height: 1)),
+        ],
+      ),
+    );
   }
 }
 

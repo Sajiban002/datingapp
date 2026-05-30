@@ -199,11 +199,12 @@ class _BannedScreen extends StatelessWidget {
               Icon(Icons.block_rounded, size: 72, color: scheme.error),
               const SizedBox(height: 18),
               Text(
-                'Аккаунт заблокирован',
+                'Извините, ваш аккаунт\nвременно заблокирован',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 20,
                   fontWeight: FontWeight.w700,
+                  height: 1.25,
                   color: scheme.onSurface,
                 ),
               ),

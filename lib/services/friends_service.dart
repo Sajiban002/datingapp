@@ -261,6 +261,33 @@ class FriendsService {
         .map((q) => q.docs.map((d) => d.id).toList());
   }
 
+  /// Пометить/снять друга в избранное (хранится на моей стороне).
+  /// В избранное можно добавлять ТОЛЬКО существующих друзей: документ
+  /// users/{myUid}/friends/{friendUid} существует лишь для друзей.
+  Future<void> setFavorite({
+    required String myUid,
+    required String friendUid,
+    required bool favorite,
+  }) async {
+    await _db
+        .collection(_users)
+        .doc(myUid)
+        .collection(_friendsSub)
+        .doc(friendUid)
+        .set({'favorite': favorite}, SetOptions(merge: true));
+  }
+
+  /// Поток UID избранных друзей.
+  Stream<Set<String>> watchFavoriteUids(String myUid) {
+    return _db
+        .collection(_users)
+        .doc(myUid)
+        .collection(_friendsSub)
+        .where('favorite', isEqualTo: true)
+        .snapshots()
+        .map((q) => q.docs.map((d) => d.id).toSet());
+  }
+
   Future<List<UserModel>> fetchFriends(List<String> uids) async {
     if (uids.isEmpty) return const [];
     final List<UserModel> result = [];

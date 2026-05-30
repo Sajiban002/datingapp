@@ -1,6 +1,7 @@
 
 
 import 'package:dating_app/pages/admin/admin_ml_monitor_panel.dart';
+import 'package:dating_app/pages/admin/admin_moderation_panel.dart';
 import 'package:dating_app/pages/admin/admin_reports_panel.dart';
 import 'package:dating_app/pages/admin/admin_users_panel.dart';
 import 'package:dating_app/pages/admin/admin_verification_panel.dart';
@@ -14,7 +15,7 @@ class AdminShell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
-      length: 4,
+      length: 5,
       child: Scaffold(
         backgroundColor: AppColors.background,
         body: Column(
@@ -50,6 +51,10 @@ class AdminShell extends StatelessWidget {
                     icon: Icon(Icons.insights_rounded, size: 18),
                     text: 'Мониторинг',
                   ),
+                  Tab(
+                    icon: Icon(Icons.image_search_rounded, size: 18),
+                    text: 'Модерация фото',
+                  ),
                 ],
               ),
             ),
@@ -62,6 +67,7 @@ class AdminShell extends StatelessWidget {
                   AdminReportsPanel(),
                   AdminUsersPanel(),
                   AdminMlMonitorPanel(),
+                  AdminModerationPanel(),
                 ],
               ),
             ),

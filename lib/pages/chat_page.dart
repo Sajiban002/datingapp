@@ -1,10 +1,17 @@
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show ImageFilter;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:dating_app/models/chat_model.dart';
+import 'package:dating_app/models/friend_request_model.dart';
+import 'package:dating_app/models/user_model.dart';
+import 'package:dating_app/services/friends_service.dart';
+import 'package:dating_app/utils/screen_security.dart';
+import 'package:dating_app/utils/spam_guard.dart';
+import 'package:dating_app/widgets/online_dot.dart';
 import 'package:dating_app/pages/call_page.dart';
 import 'package:dating_app/services/call_service.dart';
 import 'package:dating_app/services/firestore_service.dart';
@@ -64,6 +71,7 @@ class _ChatPageState extends State<ChatPage> {
   final _muteService = MuteService();
   final _privacyService = PrivacyService();
   final _messageController = TextEditingController();
+  final _spamGuard = SpamGuard();
   final _scrollController = ScrollController();
   final _currentUserId = FirebaseAuth.instance.currentUser!.uid;
   bool _uploadingVoice = false;
@@ -76,11 +84,18 @@ class _ChatPageState extends State<ChatPage> {
   StreamSubscription<Set<String>>? _hiddenSub;
   StreamSubscription<bool>? _muteSub;
 
+  bool _myShowActivity = true;
+  bool _otherShowActivity = true;
+  bool _strangerChat = false; // собеседник не в друзьях → фото размываем
+  Timer? _typingStopTimer;
+  DateTime _lastTypingPing = DateTime.fromMillisecondsSinceEpoch(0);
+
   String _themeId = 'default';
 
   @override
   void initState() {
     super.initState();
+    ScreenSecurity.enable(); // запрет скриншотов личной переписки
     ChatPage.visibleChatId = widget.chatId;
     _firestoreService.markMessagesAsRead(widget.chatId, _currentUserId);
     _loadMyTheme();
@@ -91,6 +106,23 @@ class _ChatPageState extends State<ChatPage> {
       if (!mounted) return;
       setState(() => _isBlocked = set.contains(widget.otherUserId));
     });
+    // Учитываем приватность: транслируем «печатает…» только если разрешено.
+    _privacyService.get(_currentUserId).then((p) {
+      if (mounted) _myShowActivity = p.showActivity;
+    }).catchError((_) {});
+    // Статус «прочитано» показываем, только если собеседник это разрешил.
+    _privacyService.get(widget.otherUserId).then((p) {
+      if (mounted) setState(() => _otherShowActivity = p.showActivity);
+    }).catchError((_) {});
+    // Если собеседник не в друзьях — его фото скрываем под размытием.
+    FriendsService()
+        .friendshipState(myUid: _currentUserId, otherUid: widget.otherUserId)
+        .then((s) {
+      if (mounted) {
+        setState(() => _strangerChat = s != FriendshipState.friends);
+      }
+    }).catchError((_) {});
+    _messageController.addListener(_onTypingChanged);
     _muteSub = _muteService
         .watchMuted(myUid: _currentUserId, otherUid: widget.otherUserId)
         .listen((muted) {
@@ -169,9 +201,13 @@ class _ChatPageState extends State<ChatPage> {
 
   @override
   void dispose() {
+    ScreenSecurity.disable();
+    _typingStopTimer?.cancel();
+    _firestoreService.setTyping(widget.chatId, _currentUserId, false);
     if (ChatPage.visibleChatId == widget.chatId) {
       ChatPage.visibleChatId = null;
     }
+    _messageController.removeListener(_onTypingChanged);
     _hiddenSub?.cancel();
     _muteSub?.cancel();
     _messageController.dispose();
@@ -250,7 +286,21 @@ class _ChatPageState extends State<ChatPage> {
   Future<void> _sendMessage() async {
     final text = _messageController.text.trim();
     if (text.isEmpty) return;
+    // Антиспам: ограничение частоты и защита от флуда повторами.
+    final spam = _spamGuard.check(text);
+    if (spam != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(spam),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: AppColors.error,
+        ),
+      );
+      return;
+    }
     _messageController.clear();
+    _typingStopTimer?.cancel();
+    _firestoreService.setTyping(widget.chatId, _currentUserId, false);
     setState(() {});
     try {
       await _firestoreService.sendMessage(
@@ -609,14 +659,7 @@ class _ChatPageState extends State<ChatPage> {
         icon: Icons.flag_outlined,
         label: 'Пожаловаться',
         destructive: true,
-        onTap: () {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Жалоба отправлена модератору'),
-              behavior: SnackBarBehavior.floating,
-            ),
-          );
-        },
+        onTap: () => _reportMessage(message),
       ));
     }
 
@@ -627,6 +670,54 @@ class _ChatPageState extends State<ChatPage> {
       actions: actions,
       isMe: isMe,
     );
+  }
+
+  void _onTypingChanged() {
+    if (!_myShowActivity) return;
+    final has = _messageController.text.trim().isNotEmpty;
+    if (has) {
+      final now = DateTime.now();
+      if (now.difference(_lastTypingPing).inMilliseconds > 2000) {
+        _lastTypingPing = now;
+        _firestoreService.setTyping(widget.chatId, _currentUserId, true);
+      }
+      _typingStopTimer?.cancel();
+      _typingStopTimer = Timer(const Duration(seconds: 3), () {
+        _firestoreService.setTyping(widget.chatId, _currentUserId, false);
+      });
+    } else {
+      _typingStopTimer?.cancel();
+      _firestoreService.setTyping(widget.chatId, _currentUserId, false);
+    }
+  }
+
+  Future<void> _reportMessage(MessageModel message) async {
+    try {
+      await _moderationService.reportMessage(
+        reporterUid: _currentUserId,
+        reportedUid: widget.otherUserId,
+        chatId: widget.chatId,
+        messageId: message.id,
+        messageText: message.isImage
+            ? '[изображение]'
+            : (message.isVoice ? '[голосовое]' : message.text),
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Жалоба на сообщение отправлена модератору'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Не удалось отправить жалобу: $e'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
   }
 
   Future<void> _openThemePicker() async {
@@ -873,35 +964,79 @@ class _ChatPageState extends State<ChatPage> {
       ),
       title: Row(
         children: [
-          _MiniAvatar(
-            url: widget.otherUserAvatar,
-            name: widget.otherUserName,
-            size: 34,
+          StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
+            stream: FirebaseFirestore.instance
+                .collection('users')
+                .doc(widget.otherUserId)
+                .snapshots(),
+            builder: (context, snap) {
+              final online = snap.hasData && snap.data!.exists
+                  ? UserModel.fromFirestore(snap.data!).isOnlineNow
+                  : false;
+              return Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  _MiniAvatar(
+                    url: widget.otherUserAvatar,
+                    name: widget.otherUserName,
+                    size: 34,
+                  ),
+                  if (online)
+                    Positioned(
+                      right: -1,
+                      bottom: -1,
+                      child: OnlineDot(
+                          size: 12, borderColor: theme.appBarBg),
+                    ),
+                ],
+              );
+            },
           ),
           const SizedBox(width: 10),
           Expanded(
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
               children: [
-                Flexible(
-                  child: Text(
-                    widget.otherUserName,
-                    style: GoogleFonts.inter(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                      color: theme.textColor,
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        widget.otherUserName,
+                        style: GoogleFonts.inter(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: theme.textColor,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+                    if (_isMuted) ...[
+                      const SizedBox(width: 6),
+                      Icon(
+                        Icons.notifications_off_rounded,
+                        size: 15,
+                        color: theme.subtleText,
+                      ),
+                    ],
+                  ],
                 ),
-                if (_isMuted) ...[
-                  const SizedBox(width: 6),
-                  Icon(
-                    Icons.notifications_off_rounded,
-                    size: 15,
-                    color: theme.subtleText,
-                  ),
-                ],
+                StreamBuilder<bool>(
+                  stream: _firestoreService.watchTyping(
+                      widget.chatId, widget.otherUserId),
+                  builder: (context, snap) {
+                    if (snap.data != true) return const SizedBox.shrink();
+                    return Text(
+                      'печатает…',
+                      style: GoogleFonts.inter(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w500,
+                        color: const Color(0xFF2EE6A1),
+                      ),
+                    );
+                  },
+                ),
               ],
             ),
           ),
@@ -1073,6 +1208,7 @@ class _ChatPageState extends State<ChatPage> {
                       theme: theme,
                       groupTop: groupWithPrev,
                       groupBottom: groupWithNext,
+                      blurUntilTap: !isMe && _strangerChat,
                       onLongPress: (!m.deleted)
                           ? (rect, bubble) => _showMessageActions(
                                 rect: rect,
@@ -1082,6 +1218,32 @@ class _ChatPageState extends State<ChatPage> {
                               )
                           : null,
                     ),
+                    // Статус «доставлено / прочитано» под последним моим
+                    // сообщением (если собеседник разрешил показывать активность).
+                    if (i == 0 && isMe && _otherShowActivity && !m.deleted)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2, right: 4),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            Icon(
+                              m.isRead
+                                  ? Icons.done_all_rounded
+                                  : Icons.done_rounded,
+                              size: 14,
+                              color: m.isRead
+                                  ? const Color(0xFF4FC3F7)
+                                  : theme.subtleText,
+                            ),
+                            const SizedBox(width: 3),
+                            Text(
+                              m.isRead ? 'Прочитано' : 'Доставлено',
+                              style: TextStyle(
+                                  fontSize: 11, color: theme.subtleText),
+                            ),
+                          ],
+                        ),
+                      ),
                   ],
                 ),
               );
@@ -1387,12 +1549,14 @@ class _MessageBubble extends StatefulWidget {
     required this.theme,
     required this.groupTop,
     required this.groupBottom,
+    this.blurUntilTap = false,
     this.onLongPress,
   });
 
   final MessageModel message;
   final bool isMe;
   final RoomTheme theme;
+  final bool blurUntilTap;
   final bool groupTop;
   final bool groupBottom;
   final void Function(Rect rect, Widget bubble)? onLongPress;
@@ -1404,6 +1568,7 @@ class _MessageBubble extends StatefulWidget {
 class _MessageBubbleState extends State<_MessageBubble> {
   final _bubbleKey = GlobalKey();
   bool _pressed = false;
+  bool _imageRevealed = false;
 
   static const int _snapshotMaxChars = 220;
 
@@ -1583,28 +1748,69 @@ class _MessageBubbleState extends State<_MessageBubble> {
       );
     }
     if (message.isImage) {
+      final img = Image.network(
+        message.imageUrl!,
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => Container(
+          width: 200,
+          height: 200,
+          color: theme.otherBubble,
+          child: const Icon(Icons.broken_image_outlined,
+              size: 40, color: Colors.grey),
+        ),
+        loadingBuilder: (ctx, child, p) => p == null
+            ? child
+            : Container(
+                width: 200,
+                height: 200,
+                color: theme.otherBubble,
+                alignment: Alignment.center,
+                child: const CircularProgressIndicator(strokeWidth: 2),
+              ),
+      );
+
+      // Фото от незнакомца (не друга) скрыто под размытием, пока не нажмёшь.
+      final blurred = widget.blurUntilTap && !_imageRevealed;
       return ClipRRect(
         borderRadius: BorderRadius.circular(14),
-        child: Image.network(
-          message.imageUrl!,
-          fit: BoxFit.cover,
-          errorBuilder: (_, __, ___) => Container(
-            width: 200,
-            height: 200,
-            color: theme.otherBubble,
-            child: const Icon(Icons.broken_image_outlined,
-                size: 40, color: Colors.grey),
-          ),
-          loadingBuilder: (ctx, child, p) => p == null
-              ? child
-              : Container(
-                  width: 200,
-                  height: 200,
-                  color: theme.otherBubble,
+        child: blurred
+            ? GestureDetector(
+                onTap: () => setState(() => _imageRevealed = true),
+                child: Stack(
                   alignment: Alignment.center,
-                  child: const CircularProgressIndicator(strokeWidth: 2),
+                  children: [
+                    ImageFiltered(
+                      imageFilter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+                      child: img,
+                    ),
+                    Container(
+                      width: 200,
+                      height: 200,
+                      color: Colors.black.withOpacity(0.25),
+                    ),
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: const [
+                        Icon(Icons.visibility_off_rounded,
+                            color: Colors.white, size: 28),
+                        SizedBox(height: 6),
+                        Padding(
+                          padding: EdgeInsets.symmetric(horizontal: 16),
+                          child: Text(
+                            'Фото от незнакомца.\nНажмите, чтобы открыть',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
-        ),
+              )
+            : img,
       );
     }
     if (message.isVoice) {

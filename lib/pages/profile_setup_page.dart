@@ -5,8 +5,11 @@ import 'dart:typed_data';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dating_app/models/user_model.dart';
 import 'package:dating_app/pages/main_navigation_page.dart';
+import 'package:dating_app/services/image_moderation_service.dart';
+import 'package:dating_app/services/moderation_service.dart';
 import 'package:dating_app/services/image_picker_service.dart';
 import 'package:dating_app/services/storage_service.dart';
+import 'package:dating_app/widgets/image_rejected_dialog.dart';
 import 'package:dating_app/theme/app_colors.dart';
 import 'package:dating_app/utils/app_logger.dart';
 import 'package:dating_app/widgets/image_cropper_page.dart';
@@ -148,6 +151,31 @@ class _ProfileSetupPageState extends State<ProfileSetupPage>
       final user = FirebaseAuth.instance.currentUser;
       if (user == null) throw Exception('Пользователь не авторизован');
 
+      // Модерация всех выбранных фото через Cloud Vision до загрузки.
+      _toast('Проверка фотографий…');
+      for (final photo in _selectedPhotos) {
+        final res = await ImageModerationService.instance.check(photo);
+        if (!res.allowed) {
+          final mod = ModerationService();
+          final banned = await mod.registerNsfwWarn(user.uid);
+          mod.logImageModeration(
+            uid: user.uid,
+            source: 'client',
+            category: res.category,
+            reason: res.reason,
+            banned: banned,
+          );
+          if (mounted) setState(() => _isLoading = false);
+          if (!mounted) return;
+          if (banned) {
+            await FirebaseAuth.instance.signOut();
+            return;
+          }
+          await showImageRejectedDialog(context, reason: res.reason);
+          return;
+        }
+      }
+
       _toast('Загрузка фотографий…');
 
       final photoResults = await Future.wait(
@@ -160,6 +188,14 @@ class _ProfileSetupPageState extends State<ProfileSetupPage>
 
       String? coverUrl;
       if (_coverImage != null) {
+        final coverRes =
+            await ImageModerationService.instance.check(_coverImage);
+        if (!coverRes.allowed) {
+          setState(() => _isLoading = false);
+          if (!mounted) return;
+          await showImageRejectedDialog(context, reason: coverRes.reason);
+          return;
+        }
         coverUrl =
             await _storageService.uploadCoverImage(user.uid, _coverImage);
       }

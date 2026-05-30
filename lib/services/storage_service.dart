@@ -3,42 +3,56 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:image/image.dart' as img;
 
 class StorageService {
   final FirebaseStorage _storage = FirebaseStorage.instance;
 
+  /// Удаляет метаданные (включая GPS-геолокацию EXIF) из фото перед загрузкой.
+  /// GIF не трогаем (пере-кодирование убило бы анимацию) — у них и нет GPS.
+  /// Возвращает (bytes, contentType, ext).
+  Future<(Uint8List, String, String)> _sanitize(dynamic imageFile) async {
+    Uint8List bytes;
+    if (imageFile is File) {
+      bytes = await imageFile.readAsBytes();
+    } else if (imageFile is Uint8List) {
+      bytes = imageFile;
+    } else {
+      throw Exception('Unsupported file type: ${imageFile.runtimeType}');
+    }
+
+    // GIF — оставляем как есть.
+    if (bytes.length > 3 &&
+        bytes[0] == 0x47 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46) {
+      return (bytes, 'image/gif', 'gif');
+    }
+
+    // Декодируем и пере-кодируем в JPEG — это полностью убирает EXIF/GPS.
+    try {
+      final decoded = img.decodeImage(bytes);
+      if (decoded != null) {
+        final clean = img.encodeJpg(decoded, quality: 90);
+        return (Uint8List.fromList(clean), 'image/jpeg', 'jpg');
+      }
+    } catch (_) {
+      // Если не удалось — грузим оригинал.
+    }
+    return (bytes, 'image/jpeg', 'jpg');
+  }
+
   Future<String?> uploadUserPhoto(String userId, dynamic imageFile) async {
     try {
+      final (bytes, contentType, ext) = await _sanitize(imageFile);
       final timestamp = DateTime.now().millisecondsSinceEpoch;
-      final fileName = 'photo_$timestamp.jpg';
+      final fileName = 'photo_$timestamp.$ext';
       final ref = _storage.ref().child('users/$userId/photos/$fileName');
 
-      UploadTask uploadTask;
-
-      if (kIsWeb) {
-        if (imageFile is Uint8List) {
-          uploadTask = ref.putData(
-            imageFile,
-            SettableMetadata(contentType: 'image/jpeg'),
-          );
-        } else {
-          throw Exception('Unsupported file type for web: ${imageFile.runtimeType}');
-        }
-      } else {
-        if (imageFile is File) {
-          uploadTask = ref.putFile(
-            imageFile,
-            SettableMetadata(contentType: 'image/jpeg'),
-          );
-        } else if (imageFile is Uint8List) {
-          uploadTask = ref.putData(
-            imageFile,
-            SettableMetadata(contentType: 'image/jpeg'),
-          );
-        } else {
-          throw Exception('Unsupported file type: ${imageFile.runtimeType}');
-        }
-      }
+      final uploadTask = ref.putData(
+        bytes,
+        SettableMetadata(contentType: contentType),
+      );
 
       final snapshot = await uploadTask;
       final downloadUrl = await snapshot.ref.getDownloadURL();

@@ -1,6 +1,7 @@
 
 import 'package:dating_app/models/room_model.dart';
 import 'package:dating_app/models/user_model.dart';
+import 'package:dating_app/utils/spam_guard.dart';
 import 'package:dating_app/pages/rooms/room_members_page.dart';
 import 'package:dating_app/services/room_service.dart';
 import 'package:dating_app/services/video_note_service.dart';
@@ -32,6 +33,7 @@ class _RoomChatPageState extends State<RoomChatPage> {
   final _voice = VoiceMessageService();
   final _textCtrl = TextEditingController();
   final _scrollCtrl = ScrollController();
+  final _spamGuard = SpamGuard();
   bool _uploadingVoice = false;
   bool _uploadingVideoNote = false;
   bool _hasText = false;
@@ -57,6 +59,14 @@ class _RoomChatPageState extends State<RoomChatPage> {
   Future<void> _send() async {
     final text = _textCtrl.text.trim();
     if (text.isEmpty) return;
+    final spam = _spamGuard.check(text);
+    if (spam != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+            content: Text(spam), behavior: SnackBarBehavior.floating),
+      );
+      return;
+    }
     _textCtrl.clear();
     await _rooms.sendMessage(
       roomId: widget.roomId,

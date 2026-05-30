@@ -5,6 +5,7 @@ import 'package:dating_app/pages/auth_wrapper.dart';
 import 'package:dating_app/pages/onboarding_intro_page.dart';
 import 'package:dating_app/firebase_options.dart';
 import 'package:dating_app/services/in_app_banner_service.dart';
+import 'package:dating_app/services/presence_service.dart';
 import 'package:dating_app/services/token_service.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:dating_app/theme/app_theme.dart';
@@ -52,8 +53,10 @@ Future<void> main() async {
         if (!TokenService.instance.isRunning) {
           TokenService.instance.start();
         }
+        PresenceService.instance.start();
       } else {
         TokenService.instance.stop();
+        PresenceService.instance.stop();
       }
     });
 

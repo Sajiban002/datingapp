@@ -93,9 +93,6 @@ class RoomService {
     required String userName,
   }) async {
     if (room.participants.contains(userId)) return JoinResult.alreadyIn;
-    if (room.isFull) {
-      throw StateError('Комната заполнена');
-    }
     try {
       if (room.joinMode == RoomJoinMode.approval) {
         if (room.pendingRequests.contains(userId)) {
@@ -107,8 +104,24 @@ class RoomService {
         return JoinResult.pending;
       }
 
-      await _db.collection(_col).doc(room.id).update({
-        'participants': FieldValue.arrayUnion([userId]),
+      // Атомарная проверка вместимости: читаем свежий список участников
+      // в транзакции — иначе при гонке можно было зайти в полную комнату
+      // (баг 7/7). Если мест нет — бросаем ошибку.
+      final ref = _db.collection(_col).doc(room.id);
+      await _db.runTransaction((tx) async {
+        final snap = await tx.get(ref);
+        final data = snap.data() ?? const <String, dynamic>{};
+        final participants =
+            List<String>.from(data['participants'] ?? const []);
+        final maxP = (data['maxParticipants'] as num?)?.toInt() ??
+            room.maxParticipants;
+        if (participants.contains(userId)) return; // уже внутри
+        if (participants.length >= maxP) {
+          throw StateError('Комната заполнена');
+        }
+        tx.update(ref, {
+          'participants': FieldValue.arrayUnion([userId]),
+        });
       });
       await _sendSystemMessage(room.id, '$userName присоединился(ась)');
       return JoinResult.joined;

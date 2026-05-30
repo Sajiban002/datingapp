@@ -2,6 +2,7 @@ import 'package:dating_app/models/user_model.dart';
 import 'package:dating_app/pages/user_info_page.dart';
 import 'package:dating_app/theme/app_colors.dart';
 import 'package:dating_app/widgets/gender_icon.dart';
+import 'package:dating_app/widgets/online_dot.dart';
 import 'package:flutter/material.dart';
 
 /// Карточка анкеты в ленте свайпа. Чистый, «как в популярных приложениях»
@@ -163,12 +164,24 @@ class ProfileCard extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
               ),
             ),
+            if (user.isOnlineNow) ...[
+              const SizedBox(width: 8),
+              const OnlineDot(size: 11, borderColor: Colors.black26),
+            ],
             const SizedBox(width: 7),
             GenderIcon(gender: user.gender, size: 20, onDark: true),
             if (user.hasVerificationBadge) ...[
               const SizedBox(width: 6),
               const Icon(Icons.verified_rounded,
                   color: Color(0xFF4FC3F7), size: 19),
+            ],
+            if (user.avatarModerated) ...[
+              const SizedBox(width: 5),
+              const Tooltip(
+                message: 'Фото проверено компьютерным зрением',
+                child: Icon(Icons.gpp_good_rounded,
+                    color: Color(0xFF2EE6A1), size: 17),
+              ),
             ],
             if (user.isPro) ...[
               const SizedBox(width: 6),

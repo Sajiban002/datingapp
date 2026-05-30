@@ -1,4 +1,6 @@
 import 'package:dating_app/pages/signup_page.dart';
+import 'package:dating_app/services/device_service.dart';
+import 'package:dating_app/services/login_throttle.dart';
 import 'package:dating_app/theme/app_colors.dart';
 import 'package:dating_app/widgets/app_button.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -19,6 +21,7 @@ class _LoginPageState extends State<LoginPage> {
   final _formKey = GlobalKey<FormState>();
   bool _isPasswordVisible = false;
   bool _isLoading = false;
+  bool _showForgotHint = false;
 
   @override
   void dispose() {
@@ -39,17 +42,42 @@ class _LoginPageState extends State<LoginPage> {
 
   Future<void> _signIn() async {
     if (!_formKey.currentState!.validate()) return;
+    final email = _emailController.text.trim();
+
+    // Проверяем активную блокировку до обращения к серверу.
+    final locked = LoginThrottle.instance.lockRemaining(email);
+    if (locked != null) {
+      _showError(
+          'Слишком много попыток. Попробуйте через ${LoginThrottle.humanize(locked)}.');
+      return;
+    }
+
     setState(() => _isLoading = true);
     try {
       final cred = await FirebaseAuth.instance.signInWithEmailAndPassword(
-        email: _emailController.text.trim(),
+        email: email,
         password: _passwordController.text.trim(),
       );
       if (mounted && cred.user != null) {
+        LoginThrottle.instance.registerSuccess(email);
+        DeviceService.instance.checkAndRecord(); // уведомление о новом устройстве
         Navigator.of(context).popUntil((route) => route.isFirst);
       }
     } on FirebaseAuthException catch (e) {
       if (!mounted) return;
+      final isPasswordError = e.code == 'wrong-password' ||
+          e.code == 'invalid-credential' ||
+          e.code == 'user-not-found';
+      if (isPasswordError) {
+        final res = LoginThrottle.instance.registerFailure(email);
+        setState(() => _showForgotHint =
+            res.showForgotHint || LoginThrottle.instance.shouldShowForgotHint(email));
+        if (res.locked) {
+          _showError(
+              'Слишком много попыток. Вход заблокирован на ${LoginThrottle.humanize(res.lockDuration!)}.');
+          return;
+        }
+      }
       String message;
       switch (e.code) {
         case 'user-not-found':
@@ -167,6 +195,51 @@ class _LoginPageState extends State<LoginPage> {
                           style: TextStyle(
                               fontSize: 13, fontWeight: FontWeight.w500)),
                     ),
+                  ),
+                  AnimatedSize(
+                    duration: const Duration(milliseconds: 220),
+                    curve: Curves.easeOut,
+                    child: _showForgotHint
+                        ? Container(
+                            width: double.infinity,
+                            margin: const EdgeInsets.only(bottom: 12),
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: _kPrimary.withOpacity(0.08),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(Icons.info_outline_rounded,
+                                    size: 18, color: _kPrimary),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'Не помните пароль? Можно создать новый аккаунт.',
+                                    style: TextStyle(
+                                        fontSize: 13,
+                                        color: scheme.onSurface
+                                            .withOpacity(0.75)),
+                                  ),
+                                ),
+                                TextButton(
+                                  onPressed: () => Navigator.pushReplacement(
+                                    context,
+                                    MaterialPageRoute(
+                                        builder: (_) => const SignupPage()),
+                                  ),
+                                  style: TextButton.styleFrom(
+                                      foregroundColor: _kPrimary,
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 6)),
+                                  child: const Text('Создать',
+                                      style: TextStyle(
+                                          fontWeight: FontWeight.w700)),
+                                ),
+                              ],
+                            ),
+                          )
+                        : const SizedBox(width: double.infinity),
                   ),
                   const SizedBox(height: 8),
                   AppButton(
