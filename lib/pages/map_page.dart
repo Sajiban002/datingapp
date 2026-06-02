@@ -190,7 +190,7 @@ class _MapPageState extends State<MapPage> with WidgetsBindingObserver {
     if (uid == null) return;
     try {
       final loc = await _locationService.getCurrentLocation();
-      if (loc == null) throw Exception('Не удалось определить локацию');
+      if (loc == null) throw LocationException('Не удалось определить местоположение');
       _myLatLng = LatLng(loc.latitude, loc.longitude);
       await FirebaseFirestore.instance.collection('users').doc(uid).set({
         'showOnMap': true,
@@ -205,10 +205,17 @@ class _MapPageState extends State<MapPage> with WidgetsBindingObserver {
       _recenterCamera();
     } catch (e) {
       if (!mounted) return;
+      final friendly = e is LocationException
+          ? e.message
+          : 'Не удалось включить карту. Попробуйте позже.';
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           behavior: SnackBarBehavior.floating,
-          content: Text('Не удалось включить карту: $e'),
+          content: Text(friendly),
+          action: SnackBarAction(
+            label: 'Повторить',
+            onPressed: _startSharing,
+          ),
         ),
       );
     }

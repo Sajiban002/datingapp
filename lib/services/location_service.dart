@@ -121,7 +121,12 @@ class LocationService {
       );
     } catch (e) {
       if (e is LocationException) rethrow;
-      throw LocationException('Не удалось определить местоположение: $e');
+      // На вебе отказ в доступе приходит как «User denied Geolocation».
+      final msg = e.toString().toLowerCase();
+      if (msg.contains('denied') || msg.contains('permission')) {
+        throw LocationException(LocationPermissionResult.denied.message);
+      }
+      throw LocationException('Не удалось определить местоположение');
     }
   }
 

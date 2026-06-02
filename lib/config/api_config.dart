@@ -7,6 +7,11 @@ class ApiConfig {
   /// Например: 'http://192.168.1.42:5000'
   static const String _manualOverride = '';
 
+  /// true только если задан реальный адрес бэкенда (_manualOverride).
+  /// Используется для необязательных best-effort вызовов (например, письмо
+  /// о новом входе), чтобы не дёргать несуществующий localhost в проде.
+  static bool get isConfigured => _manualOverride.isNotEmpty;
+
   /// Базовый URL Python-сервиса верификации.
   /// Если задан _manualOverride — используется он.
   /// Иначе берётся значение по платформе.
@@ -21,4 +26,11 @@ class ApiConfig {
   static Uri verifyCodeUri() => Uri.parse('$baseUrl/api/verify-code');
   static Uri healthUri() => Uri.parse('$baseUrl/api/health');
   static Uri newDeviceUri() => Uri.parse('$baseUrl/api/notify-new-device');
+
+  /// Приём оплаты подписки (квитанция уходит на почту с бэкенда).
+  static Uri payUri() => Uri.parse('$baseUrl/api/pay');
+
+  /// Просмотр квитанции по номеру заказа.
+  static Uri receiptUri(String orderId) =>
+      Uri.parse('$baseUrl/api/receipt/$orderId');
 }

@@ -80,9 +80,10 @@ class DeviceService {
         'createdAt': FieldValue.serverTimestamp(),
       });
 
-      // Письмо через бэкенд (best-effort).
+      // Письмо через бэкенд (best-effort). Шлём только если задан реальный
+      // адрес бэкенда — иначе не дёргаем несуществующий localhost.
       final email = user.email;
-      if (email != null) {
+      if (email != null && ApiConfig.isConfigured) {
         try {
           await http.post(
             ApiConfig.newDeviceUri(),

@@ -6,6 +6,7 @@ import 'package:dating_app/pages/login_page.dart';
 import 'package:dating_app/pages/profile_setup_page.dart';
 import 'package:dating_app/theme/app_colors.dart';
 import 'package:dating_app/widgets/app_button.dart';
+import 'package:dating_app/widgets/password_requirements.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -310,6 +311,7 @@ class _SignupPageState extends State<SignupPage> {
                     TextFormField(
                       controller: _passwordController,
                       obscureText: !_isPasswordVisible,
+                      onChanged: (_) => setState(() {}),
                       decoration:
                           _dec('Пароль', Icons.lock_outline_rounded).copyWith(
                         suffixIcon: _eye(_isPasswordVisible,
@@ -317,11 +319,15 @@ class _SignupPageState extends State<SignupPage> {
                                 _isPasswordVisible = !_isPasswordVisible)),
                       ),
                       validator: (v) {
-                        if (v == null || v.isEmpty) return 'Введите пароль';
-                        if (v.length < 6) return 'Минимум 6 символов';
+                        final pw = v ?? '';
+                        if (pw.isEmpty) return 'Введите пароль';
+                        if (!PasswordRules.isValid(pw)) {
+                          return 'Пароль не соответствует требованиям';
+                        }
                         return null;
                       },
                     ),
+                    PasswordRequirements(password: _passwordController.text),
                     const SizedBox(height: 14),
                     TextFormField(
                       controller: _confirmPasswordController,

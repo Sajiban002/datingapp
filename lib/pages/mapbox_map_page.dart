@@ -373,7 +373,7 @@ class _MapboxMapPageState extends State<MapboxMapPage>
     if (uid == null) return;
     try {
       final loc = await _locationService.getCurrentLocation();
-      if (loc == null) throw Exception('Не удалось определить локацию');
+      if (loc == null) throw LocationException('Не удалось определить местоположение');
       _myLat = loc.latitude;
       _myLng = loc.longitude;
       await FirebaseFirestore.instance.collection('users').doc(uid).set({
@@ -388,9 +388,16 @@ class _MapboxMapPageState extends State<MapboxMapPage>
       await _reloadVisible();
     } catch (e) {
       if (!mounted) return;
+      final friendly = e is LocationException
+          ? e.message
+          : 'Не удалось включить карту. Попробуйте позже.';
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         behavior: SnackBarBehavior.floating,
-        content: Text('Не удалось включить карту: $e'),
+        content: Text(friendly),
+        action: SnackBarAction(
+          label: 'Повторить',
+          onPressed: _startSharing,
+        ),
       ));
     }
   }

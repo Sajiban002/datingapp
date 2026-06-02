@@ -11,7 +11,6 @@ import 'package:dating_app/services/auth_service.dart';
 import 'package:dating_app/services/firestore_service.dart';
 import 'dart:io';
 import 'dart:typed_data';
-import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:dating_app/services/account_service.dart';
 import 'package:dating_app/services/image_moderation_service.dart';
 import 'package:dating_app/services/moderation_service.dart';
@@ -118,7 +117,7 @@ class _MyProfilePageState extends State<MyProfilePage> {
   }
 
   void _showImageSourceDialog(Function(ImageSource) onSourceSelected,
-      {VoidCallback? onGif}) {
+      {VoidCallback? onGif, String gifSubtitle = 'анимация в шапку, до 10 сек'}) {
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
@@ -175,7 +174,7 @@ class _MyProfilePageState extends State<MyProfilePage> {
                     leading: const Icon(Icons.gif_box_rounded,
                         color: Color(0xFFFFC042)),
                     title: const Text('GIF'),
-                    subtitle: const Text('анимация в шапку, до 10 сек'),
+                    subtitle: Text(gifSubtitle),
                     trailing: Container(
                       padding: const EdgeInsets.symmetric(
                           horizontal: 8, vertical: 3),
@@ -338,7 +337,10 @@ class _MyProfilePageState extends State<MyProfilePage> {
       );
       return;
     }
-    _showImageSourceDialog((source) async {
+    _showImageSourceDialog(
+      onGif: _addGifToAlbum,
+      gifSubtitle: 'анимированный GIF в альбом, до 10 сек',
+      (source) async {
       setState(() => _isAddingPhoto = true);
       try {
         final image = await _imagePickerService.pickAndCrop(
@@ -365,6 +367,43 @@ class _MyProfilePageState extends State<MyProfilePage> {
         if (mounted) setState(() => _isAddingPhoto = false);
       }
     });
+  }
+
+  /// Добавление анимированного GIF в фотоальбом — только для Pro-подписки.
+  Future<void> _addGifToAlbum() async {
+    if (currentUser == null) return;
+    // GIF в альбом — премиум-возможность (Pro), как и кастомизация профиля.
+    if (!await _ensureEntitled((e) => e.canCustomizeProfile)) return;
+    setState(() => _isAddingPhoto = true);
+    try {
+      final picked = await _imagePickerService.pickGif();
+      if (picked == null) return;
+      if (picked == ImagePickerService.notGifSentinel) {
+        _toast('Это не GIF. Выберите анимированный файл .gif', isError: true);
+        return;
+      }
+      final Uint8List gifBytes =
+          picked is File ? await picked.readAsBytes() : picked as Uint8List;
+      final seconds = GifUtils.durationSeconds(gifBytes);
+      if (seconds > 10.0) {
+        _toast(
+            'GIF длиннее 10 секунд (${seconds.toStringAsFixed(1)} с). '
+            'Выберите короче.',
+            isError: true);
+        return;
+      }
+      if (!await _passesModeration(picked)) return;
+      final url =
+          await _storageService.uploadUserPhoto(currentUser!.uid, picked);
+      if (url != null) {
+        await _firestoreService.addPhotoToAlbum(currentUser!.uid, url);
+        _toast('GIF добавлен в альбом');
+      }
+    } catch (e) {
+      _toast('Ошибка: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _isAddingPhoto = false);
+    }
   }
 
   Future<void> _deletePhoto(String photoUrl) async {
@@ -488,56 +527,12 @@ class _MyProfilePageState extends State<MyProfilePage> {
       child: Column(
         children: [
           ListTile(
-            leading: Icon(Icons.download_rounded, color: scheme.primary),
-            title: const Text('Скачать мои данные'),
-            subtitle: const Text('Экспорт профиля в формате JSON'),
-            onTap: _exportMyData,
-          ),
-          Divider(height: 1, color: Theme.of(context).dividerColor),
-          ListTile(
             leading: const Icon(Icons.delete_forever_rounded,
                 color: AppColors.error),
             title: const Text('Удалить аккаунт',
                 style: TextStyle(color: AppColors.error)),
             subtitle: const Text('Удаляет профиль, фото и доступ навсегда'),
             onTap: _deleteAccountFlow,
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _exportMyData() async {
-    final uid = currentUser?.uid;
-    if (uid == null) return;
-    _toast('Готовим данные…');
-    final json = await AccountService().exportData(uid);
-    if (!mounted) return;
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Мои данные'),
-        content: SizedBox(
-          width: double.maxFinite,
-          child: SingleChildScrollView(
-            child: SelectableText(
-              json,
-              style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () {
-              Clipboard.setData(ClipboardData(text: json));
-              Navigator.pop(ctx);
-              _toast('Скопировано в буфер обмена');
-            },
-            child: const Text('Копировать'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Закрыть'),
           ),
         ],
       ),
