@@ -1,4 +1,5 @@
 import 'package:dating_app/pages/signup_page.dart';
+import 'package:dating_app/pages/forgot_password_page.dart';
 import 'package:dating_app/services/device_service.dart';
 import 'package:dating_app/services/login_throttle.dart';
 import 'package:dating_app/theme/app_colors.dart';
@@ -189,7 +190,16 @@ class _LoginPageState extends State<LoginPage> {
                   Align(
                     alignment: Alignment.centerRight,
                     child: TextButton(
-                      onPressed: () {},
+                      onPressed: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => ForgotPasswordPage(
+                              initialEmail: _emailController.text.trim(),
+                            ),
+                          ),
+                        );
+                      },
                       style: TextButton.styleFrom(foregroundColor: _kPrimary),
                       child: const Text('Забыли пароль?',
                           style: TextStyle(

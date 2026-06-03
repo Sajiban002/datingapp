@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:dating_app/services/location_service.dart';
 import 'package:dating_app/models/user_model.dart';
 import 'package:dating_app/pages/main_navigation_page.dart';
 import 'package:dating_app/services/image_moderation_service.dart';
@@ -200,6 +201,12 @@ class _ProfileSetupPageState extends State<ProfileSetupPage>
             await _storageService.uploadCoverImage(user.uid, _coverImage);
       }
 
+      // Геолокация для подбора по стране (best-effort, без блокировки регистрации).
+      LocationData? geo;
+      try {
+        geo = await LocationService().getCurrentLocation();
+      } catch (_) {}
+
       final data = <String, dynamic>{
         'name': name,
         'age': age,
@@ -208,6 +215,9 @@ class _ProfileSetupPageState extends State<ProfileSetupPage>
         'avatarUrl': photos.first,
         'coverImageUrl': coverUrl,
         'photoAlbum': photos,
+        if (geo != null) 'country': geo.country,
+        if (geo != null) 'city': geo.city,
+        if (geo != null) 'location': GeoPoint(geo.latitude, geo.longitude),
         'isProfileComplete': true,
         'createdAt': FieldValue.serverTimestamp(),
         'lastActive': FieldValue.serverTimestamp(),

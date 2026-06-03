@@ -24,6 +24,7 @@ class ApiConfig {
 
   static Uri sendCodeUri() => Uri.parse('$baseUrl/api/send-verification-code');
   static Uri verifyCodeUri() => Uri.parse('$baseUrl/api/verify-code');
+  static Uri resetPasswordUri() => Uri.parse('$baseUrl/api/reset-password');
   static Uri healthUri() => Uri.parse('$baseUrl/api/health');
   static Uri newDeviceUri() => Uri.parse('$baseUrl/api/notify-new-device');
 

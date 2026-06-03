@@ -496,6 +496,11 @@ class _HomePageState extends State<HomePage>
           ),
 
           
+          IconButton(
+            icon: const Icon(Icons.refresh_rounded, color: _kPrimary),
+            tooltip: 'Обновить ленту',
+            onPressed: _loadUsers,
+          ),
           _FilterIconButton(
             active: _verifiedOnly ||
                 _gender != GenderFilter.all,

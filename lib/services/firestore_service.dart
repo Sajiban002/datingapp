@@ -188,6 +188,11 @@ class FirestoreService {
     try {
       me ??= await getUserProfile(currentUserId);
 
+      // Страна текущего пользователя — для гео-фильтра ленты (своя страна).
+      final meDocSnap =
+          await _db.collection(_usersCollection).doc(currentUserId).get();
+      final myCountry = _normCountry(meDocSnap.data()?['country']);
+
       final swipesSnapshot = await _db
           .collection(_usersCollection)
           .doc(currentUserId)
@@ -231,6 +236,9 @@ class FirestoreService {
           final until = (data['bannedUntil'] as Timestamp).toDate();
           if (until.isAfter(DateTime.now())) continue;
         }
+
+        // Гео-фильтр: только пользователи своей страны.
+        if (_normCountry(data['country']) != myCountry) continue;
 
         final candidate = UserModel.fromFirestore(doc);
         final score = _scoreProfile(
@@ -327,6 +335,12 @@ class FirestoreService {
     final exploration = 1 + (rng.nextDouble() * 2 - 1) * eps;
 
     final score = 100 * affinity * freshness * exploration;
+
+    // Если у меня указана музыка — общий вкус становится приоритетом ленты.
+    final musicMetric = metrics['music'] ?? 0;
+    if ((me?.favoriteAlbums?.isNotEmpty ?? false) && musicMetric > 0) {
+      return (score + 40 * musicMetric).clamp(0.0, 100.0);
+    }
     return score.clamp(0.0, 100.0);
   }
 
@@ -374,16 +388,30 @@ class FirestoreService {
   }
 
   /// Коэффициент Жаккара по любимым альбомам: |∩| / |∪|.
+  /// Совпадение музыкального вкуса. Приоритет — одинаковый альбом
+  /// (автор::название), затем общий автор (как приближение жанра).
   double _musicScore(List<FavoriteAlbum>? mine, List<FavoriteAlbum>? theirs) {
     if (mine == null || mine.isEmpty || theirs == null || theirs.isEmpty) {
       return 0.0;
     }
-    final a = mine.map((e) => e.key).toSet();
-    final b = theirs.map((e) => e.key).toSet();
-    final inter = a.intersection(b).length;
-    final union = a.union(b).length;
-    if (union == 0) return 0.0;
-    return inter / union;
+    double jaccard(Set<String> a, Set<String> b) {
+      final u = a.union(b).length;
+      return u == 0 ? 0.0 : a.intersection(b).length / u;
+    }
+    final albumsA = mine.map((e) => e.key).toSet();
+    final albumsB = theirs.map((e) => e.key).toSet();
+    final artistsA = mine.map((e) => e.artist.toLowerCase().trim()).toSet();
+    final artistsB = theirs.map((e) => e.artist.toLowerCase().trim()).toSet();
+    final albumScore = jaccard(albumsA, albumsB);   // одинаковые альбомы
+    final artistScore = jaccard(artistsA, artistsB); // одинаковые авторы
+    // Альбом важнее автора.
+    return (albumScore * 0.7 + artistScore * 0.3).clamp(0.0, 1.0);
+  }
+
+  /// Нормализует страну: пусто/неизвестно → «казахстан» (основная аудитория).
+  String _normCountry(dynamic c) {
+    final v = (c as String?)?.trim().toLowerCase() ?? '';
+    return v.isEmpty ? 'казахстан' : v;
   }
 
   /// Свежесть активности пользователя.
