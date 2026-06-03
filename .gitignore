@@ -101,3 +101,11 @@ TODO.local.md
 
 # FUSE/sync junk
 .fuse_hidden*
+
+# Cloud Vision API key — реальный ключ только локально
+lib/config/vision_config.dart
+!lib/config/vision_config.example.dart
+
+# Mapbox access token — реальный токен только локально
+lib/config/map_config.dart
+!lib/config/map_config.example.dart

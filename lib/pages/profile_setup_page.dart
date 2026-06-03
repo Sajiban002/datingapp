@@ -94,8 +94,8 @@ class _ProfileSetupPageState extends State<ProfileSetupPage>
       final image = await _imageService.pickAndCrop(
         context: context,
         source: ImageSource.gallery,
-        shape: CropShape.free,
-        allowShapeChange: true,
+        shape: CropShape.square,
+        allowShapeChange: false,
         title: 'Фото профиля',
       );
       if (image == null) return;

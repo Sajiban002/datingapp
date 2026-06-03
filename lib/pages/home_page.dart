@@ -532,16 +532,6 @@ class _HomePageState extends State<HomePage>
                 _loadUsers();
               },
             ),
-            _PillTab(
-              label: 'Рядом',
-              icon: Icons.near_me_rounded,
-              selected: _mode == HomeMode.nearby,
-              onTap: () {
-                if (_mode == HomeMode.nearby) return;
-                setState(() => _mode = HomeMode.nearby);
-                _loadUsers();
-              },
-            ),
           ],
         ),
       ),
