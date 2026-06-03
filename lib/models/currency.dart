@@ -1,6 +1,6 @@
 /// Валюты приложения для отображения цен.
 ///
-/// Базовые цены в каталоге заданы в рублях (RUB). Здесь хранятся курсы
+/// Базовые цены в каталоге заданы в тенге (KZT). Здесь хранятся курсы
 /// пересчёта и форматирование. Курсы приблизительные — для реального продукта
 /// их стоит подтягивать с сервера.
 enum AppCurrency { kzt, usd, rub }
@@ -30,27 +30,30 @@ extension AppCurrencyX on AppCurrency {
     }
   }
 
-  /// Сколько единиц валюты в одном рубле (курс пересчёта из RUB).
-  double get perRub {
+  /// Сколько единиц валюты в одном тенге (курс пересчёта из KZT).
+  double get perKzt {
     switch (this) {
       case AppCurrency.kzt:
-        return 5.6;
-      case AppCurrency.usd:
-        return 0.011;
-      case AppCurrency.rub:
         return 1.0;
+      case AppCurrency.rub:
+        return 0.18; // 1 ₽ ≈ 5,6 ₸
+      case AppCurrency.usd:
+        return 0.0019; // 1 $ ≈ 526 ₸
     }
   }
 
-  /// Пересчитывает цену из рублей в выбранную валюту (целое).
-  int convert(int rubPrice) => (rubPrice * perRub).round();
+  /// Пересчитывает цену из тенге в выбранную валюту (целое).
+  int convert(int kztPrice) => (kztPrice * perKzt).round();
 
-  /// Форматирует цену из рублей: «1 674 ₸», «$26», «299 ₽».
-  String format(int rubPrice) {
-    final value = convert(rubPrice);
-    final grouped = _group(value);
-    // Для доллара символ ставим слева, для рубля/тенге — справа.
-    return this == AppCurrency.usd ? '$symbol$grouped' : '$grouped $symbol';
+  /// Форматирует цену из тенге: «799 ₸», «\$1.52», «143 ₽».
+  String format(int kztPrice) {
+    // Для доллара показываем два знака после запятой (цены небольшие).
+    if (this == AppCurrency.usd) {
+      final usd = kztPrice * perKzt;
+      return '$symbol${usd.toStringAsFixed(2)}';
+    }
+    final grouped = _group(convert(kztPrice));
+    return '$grouped $symbol';
   }
 
   static String _group(int n) {

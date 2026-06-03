@@ -5,6 +5,8 @@ import 'package:dating_app/pages/subscription/checkout_page.dart';
 import 'package:dating_app/services/friends_service.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:dating_app/services/firestore_service.dart';
+import 'package:dating_app/pages/verification_page.dart';
 
 /// Экран выбора тарифа (paywall).
 ///
@@ -23,6 +25,7 @@ class PaywallPage extends StatefulWidget {
 class _PaywallPageState extends State<PaywallPage> {
   bool _yearly = true;
   AppCurrency _currency = AppCurrency.kzt;
+  final FirestoreService _firestoreService = FirestoreService();
 
   /// Кому дарим подписку (null — покупаем себе).
   UserModel? _giftTo;
@@ -127,6 +130,40 @@ class _PaywallPageState extends State<PaywallPage> {
   }
 
   Future<void> _select(SubscriptionPlan plan) async {
+    // Подписку можно оформить только после верификации личности.
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return;
+    final me = await _firestoreService.getUserProfile(uid);
+    if (!mounted) return;
+    if (me == null || !me.hasVerificationBadge) {
+      final go = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Нужна верификация'),
+          content: const Text(
+            'Оформить подписку могут только проверенные пользователи. '
+            'Пройдите верификацию личности — это займёт пару минут.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Позже'),
+            ),
+            ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Пройти верификацию'),
+            ),
+          ],
+        ),
+      );
+      if (go == true && mounted) {
+        await Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const VerificationPage()),
+        );
+      }
+      return;
+    }
     final ok = await Navigator.push<bool>(
       context,
       MaterialPageRoute(

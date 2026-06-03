@@ -150,7 +150,7 @@ class SubscriptionPlan {
   final String title;
   final String tagline;
 
-  /// Цена в рублях за месяц / за год.
+  /// Цена в тенге (KZT) за месяц / за год.
   final int monthlyPrice;
   final int yearlyPrice;
 
@@ -162,8 +162,8 @@ class SubscriptionPlan {
       tier: SubscriptionTier.plus,
       title: 'Plus',
       tagline: 'Больше возможностей каждый день',
-      monthlyPrice: 299,
-      yearlyPrice: 2390,
+      monthlyPrice: 799,
+      yearlyPrice: 7990,
       perks: [
         'До 50 друзей',
         'Уникальный @username',
@@ -175,8 +175,8 @@ class SubscriptionPlan {
       tier: SubscriptionTier.pro,
       title: 'Pro',
       tagline: 'Полный доступ ко всему',
-      monthlyPrice: 599,
-      yearlyPrice: 4790,
+      monthlyPrice: 1299,
+      yearlyPrice: 12990,
       perks: [
         'Безлимит друзей',
         'Уникальный @username',
