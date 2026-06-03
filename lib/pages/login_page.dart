@@ -225,7 +225,7 @@ class _LoginPageState extends State<LoginPage> {
                                 const SizedBox(width: 8),
                                 Expanded(
                                   child: Text(
-                                    'Не помните пароль? Можно создать новый аккаунт.',
+                                    'Не помните пароль? Можно сменить его.',
                                     style: TextStyle(
                                         fontSize: 13,
                                         color: scheme.onSurface
@@ -233,16 +233,18 @@ class _LoginPageState extends State<LoginPage> {
                                   ),
                                 ),
                                 TextButton(
-                                  onPressed: () => Navigator.pushReplacement(
+                                  onPressed: () => Navigator.push(
                                     context,
                                     MaterialPageRoute(
-                                        builder: (_) => const SignupPage()),
+                                        builder: (_) => ForgotPasswordPage(
+                                            initialEmail:
+                                                _emailController.text.trim())),
                                   ),
                                   style: TextButton.styleFrom(
                                       foregroundColor: _kPrimary,
                                       padding: const EdgeInsets.symmetric(
                                           horizontal: 6)),
-                                  child: const Text('Создать',
+                                  child: const Text('Сменить',
                                       style: TextStyle(
                                           fontWeight: FontWeight.w700)),
                                 ),

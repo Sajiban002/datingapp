@@ -172,13 +172,6 @@ class FirestoreService {
     }
   }
 
-  /// Лента кандидатов, отсортированная по алгоритму подбора SPARK.
-  ///
-  /// Вместо «сначала верифицированные, остальные как попало» каждая анкета
-  /// получает скоринг 0..100 по взвешенной формуле (см. [_scoreProfile]) и
-  /// лента сортируется по убыванию совместимости.
-  ///
-  /// [me] — профиль текущего пользователя; если не передан, подгружается.
   Future<List<UserModel>> getProfilesForSwipe(
     String currentUserId, {
     bool verifiedOnly = false,
@@ -188,7 +181,6 @@ class FirestoreService {
     try {
       me ??= await getUserProfile(currentUserId);
 
-      // Страна текущего пользователя — для гео-фильтра ленты (своя страна).
       final meDocSnap =
           await _db.collection(_usersCollection).doc(currentUserId).get();
       final myCountry = _normCountry(meDocSnap.data()?['country']);
@@ -262,7 +254,6 @@ class FirestoreService {
     }
   }
 
-  /// ID пользователей, у которых есть pending-лайк в мою сторону.
   Future<Set<String>> _fetchIncomingLikeSenderIds(String myUid) async {
     try {
       final snap = await _db
@@ -280,30 +271,15 @@ class FirestoreService {
     }
   }
 
-  // ──────────────────────────────────────────────────────────────────
-  // АЛГОРИТМ ПОДБОРА SPARK 2.0 — живой, адаптивный и двусторонний
-  //
-  //   Score = 100 · Affinity · Freshness · Exploration
-  //
-  // 1) Affinity — совместимость по метрикам (возраст, интересы/музыка, гео,
-  //    активность, верификация, заполненность, взаимный лайк), но веса
-  //    ПЕРСОНАЛЬНЫЕ: базовый приор смешивается с выученными предпочтениями
-  //    (me.taste), которые копятся из истории лайков. Лента подстраивается
-  //    под каждого человека. Без ELO/рейтингов привлекательности.
-  // 2) Freshness — временный буст новым анкетам, чтобы они не тонули.
-  // 3) Exploration — «разведка» с затуханием: новичку больше разнообразия,
-  //    опытному — точнее эксплуатируем его вкус.
-  // ──────────────────────────────────────────────────────────────────
 
-  /// Базовые приоры важности метрик до персонализации. Σ = 1.0.
   static const Map<String, double> _basePrior = {
     'geo': 0.22,
     'age': 0.20,
-    'music': 0.18, // общие интересы (любимые альбомы)
+    'music': 0.18, 
     'activity': 0.10,
     'verify': 0.08,
     'complete': 0.12,
-    'mutual': 0.10, // уже лайкнул меня
+    'mutual': 0.10, 
   };
 
   double _scoreProfile({
@@ -322,13 +298,11 @@ class FirestoreService {
       'mutual': likedMe ? 1.0 : 0.0,
     };
 
-    // 1) Affinity с персональными весами.
     final weights = _personalWeights(me?.taste ?? const {});
     double affinity = 0;
     weights.forEach((k, w) => affinity += w * (metrics[k] ?? 0));
     affinity = affinity.clamp(0.0, 1.0);
 
-    // 2) Freshness, 3) Exploration.
     final freshness = _freshness(other);
     final swipes = me?.swipeCount ?? 0;
     final eps = 0.35 / (1 + swipes / 40.0);
@@ -336,7 +310,6 @@ class FirestoreService {
 
     final score = 100 * affinity * freshness * exploration;
 
-    // Если у меня указана музыка — общий вкус становится приоритетом ленты.
     final musicMetric = metrics['music'] ?? 0;
     if ((me?.favoriteAlbums?.isNotEmpty ?? false) && musicMetric > 0) {
       return (score + 40 * musicMetric).clamp(0.0, 100.0);
@@ -344,9 +317,6 @@ class FirestoreService {
     return score.clamp(0.0, 100.0);
   }
 
-  /// Смешивает базовый приор с выученными предпочтениями и нормирует Σ=1.
-  /// taste[k] — средняя величина метрики k у залайканных (0..1); чем выше,
-  /// тем важнее метрика для этого пользователя.
   Map<String, double> _personalWeights(Map<String, double> taste) {
     const lambda = 0.6;
     final raw = <String, double>{};
@@ -362,7 +332,6 @@ class FirestoreService {
     return raw.map((k, v) => MapEntry(k, v / sum));
   }
 
-  /// Буст новым анкетам (моложе недели), плавно затухает за ~5 дней.
   double _freshness(UserModel u) {
     final created = u.createdAt;
     if (created == null) return 1.0;
@@ -371,7 +340,6 @@ class FirestoreService {
     return 1 + 0.3 * math.exp(-days / 5.0);
   }
 
-  /// Плавное затухание по расстоянию. Нет координат у кого-то → нейтрально 0.5.
   double _geoScore(GeoPoint? a, GeoPoint? b) {
     if (a == null || b == null) return 0.5;
     final d = GeoUtils.distanceKm(
@@ -379,7 +347,6 @@ class FirestoreService {
     return math.exp(-d / 25.0).clamp(0.0, 1.0);
   }
 
-  /// Гауссиана по разнице возраста (σ = 5 лет). Нет возраста → нейтрально 0.5.
   double _ageScore(int? myAge, int? theirAge) {
     if (myAge == null || theirAge == null) return 0.5;
     final diff = (myAge - theirAge).abs();
@@ -387,9 +354,6 @@ class FirestoreService {
     return math.exp(-(diff * diff) / (2 * sigma * sigma));
   }
 
-  /// Коэффициент Жаккара по любимым альбомам: |∩| / |∪|.
-  /// Совпадение музыкального вкуса. Приоритет — одинаковый альбом
-  /// (автор::название), затем общий автор (как приближение жанра).
   double _musicScore(List<FavoriteAlbum>? mine, List<FavoriteAlbum>? theirs) {
     if (mine == null || mine.isEmpty || theirs == null || theirs.isEmpty) {
       return 0.0;
@@ -402,13 +366,11 @@ class FirestoreService {
     final albumsB = theirs.map((e) => e.key).toSet();
     final artistsA = mine.map((e) => e.artist.toLowerCase().trim()).toSet();
     final artistsB = theirs.map((e) => e.artist.toLowerCase().trim()).toSet();
-    final albumScore = jaccard(albumsA, albumsB);   // одинаковые альбомы
-    final artistScore = jaccard(artistsA, artistsB); // одинаковые авторы
-    // Альбом важнее автора.
+    final albumScore = jaccard(albumsA, albumsB);   
+    final artistScore = jaccard(artistsA, artistsB); 
     return (albumScore * 0.7 + artistScore * 0.3).clamp(0.0, 1.0);
   }
 
-  /// Нормализует страну: пусто/неизвестно → «казахстан» (основная аудитория).
   String _normCountry(dynamic c) {
     final v = (c as String?)?.trim().toLowerCase() ?? '';
     return v.isEmpty ? 'казахстан' : v;
@@ -549,9 +511,6 @@ class FirestoreService {
     }
   }
 
-  /// Обновляет выученные предпочтения (taste) и счётчик свайпов после свайпа.
-  /// Пишет ТОЛЬКО в свой документ — это допускают правила безопасности.
-  /// Без ELO/рейтингов: учимся на том, кого пользователь лайкает.
   Future<void> _updateMatchSignals(
       String meId, String otherId, bool liked) async {
     try {

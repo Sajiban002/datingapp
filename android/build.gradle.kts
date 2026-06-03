@@ -35,6 +35,19 @@ subprojects {
             if (androidExt is com.android.build.gradle.BaseExtension) {
                 androidExt.compileOptions.sourceCompatibility = JavaVersion.VERSION_17
                 androidExt.compileOptions.targetCompatibility = JavaVersion.VERSION_17
+                // Фикс AGP 8: старые плагины (напр. flutter_windowmanager) не
+                // задают namespace — подставляем group модуля или запасное имя.
+                if (androidExt.namespace == null) {
+                    val grp = project.group.toString()
+                    androidExt.namespace =
+                        if (grp.isNotBlank()) grp
+                        else "com.fix." + project.name.replace("-", "_")
+                }
+                // Старые плагины не задают compileSdk → AGP падает на Java 9+.
+                // Принудительно компилируем плагины (не :app) против SDK 35.
+                if (project.name != "app") {
+                    androidExt.compileSdkVersion(35)
+                }
             }
         }
 

@@ -8,9 +8,9 @@ import 'package:http/http.dart' as http;
 
 const _kPrimary = Color(0xFFFF5A5F);
 
-/// Сброс пароля по 6-значному коду на e-mail.
-/// Шаг 1 — ввод e-mail и отправка кода.
-/// Шаг 2 — ввод кода и нового пароля → смена через бэкенд → письмо-уведомление.
+enum _Step { email, code, password }
+
+/// Сброс пароля в 3 шага: e-mail → проверка 6-значного кода → новый пароль.
 class ForgotPasswordPage extends StatefulWidget {
   const ForgotPasswordPage({super.key, this.initialEmail});
 
@@ -24,8 +24,9 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
   final _emailCtrl = TextEditingController();
   final _codeCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
+  final _confirmCtrl = TextEditingController();
 
-  bool _codeSent = false;
+  _Step _step = _Step.email;
   bool _loading = false;
   bool _passVisible = false;
 
@@ -40,83 +41,99 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
     _emailCtrl.dispose();
     _codeCtrl.dispose();
     _passCtrl.dispose();
+    _confirmCtrl.dispose();
     super.dispose();
   }
 
   void _toast(String msg, {bool error = false}) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(msg),
-        backgroundColor: error ? Colors.red.shade600 : null,
-      ),
-    );
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(msg),
+      backgroundColor: error ? Colors.red.shade600 : null,
+    ));
   }
 
+  String get _email => _emailCtrl.text.trim().toLowerCase();
+
+  Future<Map<String, dynamic>?> _post(Uri uri, Map<String, dynamic> body) async {
+    try {
+      final r = await http.post(uri,
+          headers: const {'Content-Type': 'application/json'},
+          body: jsonEncode(body));
+      final data = jsonDecode(r.body) as Map<String, dynamic>;
+      data['_ok'] = r.statusCode == 200 && data['success'] == true;
+      return data;
+    } catch (e) {
+      _toast('Нет связи с сервером. Запущен ли бэкенд? ($e)', error: true);
+      return null;
+    }
+  }
+
+  // Шаг 1 — отправить код
   Future<void> _sendCode() async {
-    final email = _emailCtrl.text.trim().toLowerCase();
-    if (!email.contains('@') || !email.contains('.')) {
+    if (!_email.contains('@') || !_email.contains('.')) {
       _toast('Введите корректный e-mail', error: true);
       return;
     }
     setState(() => _loading = true);
-    try {
-      final r = await http.post(
-        ApiConfig.sendCodeUri(),
-        headers: const {'Content-Type': 'application/json'},
-        body: jsonEncode({'email': email}),
-      );
-      final data = jsonDecode(r.body) as Map<String, dynamic>;
-      if (r.statusCode == 200 && data['success'] == true) {
-        setState(() => _codeSent = true);
-        _toast('Код отправлен на $email');
-      } else {
-        _toast(_errText(data['error']), error: true);
-      }
-    } catch (e) {
-      _toast('Ошибка отправки кода: $e', error: true);
-    } finally {
-      if (mounted) setState(() => _loading = false);
+    final data = await _post(ApiConfig.sendCodeUri(), {'email': _email});
+    if (mounted) setState(() => _loading = false);
+    if (data == null) return;
+    if (data['_ok'] == true) {
+      setState(() => _step = _Step.code);
+      _toast('Код отправлен на $_email');
+    } else {
+      _toast(_err(data['error']), error: true);
     }
   }
 
-  Future<void> _resetPassword() async {
-    final email = _emailCtrl.text.trim().toLowerCase();
+  // Шаг 2 — проверить код (не «съедая» его)
+  Future<void> _verifyCode() async {
     final code = _codeCtrl.text.trim();
-    final pass = _passCtrl.text;
     if (code.length < 4) {
       _toast('Введите код из письма', error: true);
       return;
     }
+    setState(() => _loading = true);
+    final data =
+        await _post(ApiConfig.verifyResetCodeUri(), {'email': _email, 'code': code});
+    if (mounted) setState(() => _loading = false);
+    if (data == null) return;
+    if (data['_ok'] == true) {
+      setState(() => _step = _Step.password);
+      _toast('Код подтверждён');
+    } else {
+      _toast(_err(data['error']), error: true);
+    }
+  }
+
+  // Шаг 3 — сменить пароль
+  Future<void> _resetPassword() async {
+    final pass = _passCtrl.text;
     if (!PasswordRules.isValid(pass)) {
       _toast('Пароль не соответствует требованиям', error: true);
       return;
     }
+    if (pass != _confirmCtrl.text) {
+      _toast('Пароли не совпадают', error: true);
+      return;
+    }
     setState(() => _loading = true);
-    try {
-      final r = await http.post(
-        ApiConfig.resetPasswordUri(),
-        headers: const {'Content-Type': 'application/json'},
-        body: jsonEncode({'email': email, 'code': code, 'newPassword': pass}),
-      );
-      final data = jsonDecode(r.body) as Map<String, dynamic>;
-      if (r.statusCode == 200 && data['success'] == true) {
-        if (!mounted) return;
-        _toast('Пароль изменён. Проверьте почту.');
-        await Future.delayed(const Duration(milliseconds: 700));
-        if (mounted) Navigator.pop(context);
-      } else {
-        _toast(_errText(data['error']), error: true);
-      }
-    } catch (e) {
-      _toast('Ошибка смены пароля: $e', error: true);
-    } finally {
-      if (mounted) setState(() => _loading = false);
+    final data = await _post(ApiConfig.resetPasswordUri(),
+        {'email': _email, 'code': _codeCtrl.text.trim(), 'newPassword': pass});
+    if (mounted) setState(() => _loading = false);
+    if (data == null) return;
+    if (data['_ok'] == true) {
+      _toast('Пароль изменён. Проверьте почту.');
+      await Future.delayed(const Duration(milliseconds: 800));
+      if (mounted) Navigator.pop(context);
+    } else {
+      _toast(_err(data['error']), error: true);
     }
   }
 
-  String _errText(dynamic code) {
-    switch (code) {
+  String _err(dynamic c) {
+    switch (c) {
       case 'invalid_email':
         return 'Некорректный e-mail';
       case 'rate_limited':
@@ -130,17 +147,27 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
       case 'too_many_attempts':
         return 'Слишком много попыток';
       case 'reset_failed':
-        return 'Не удалось сменить пароль';
+        return 'Сервер не смог сменить пароль (проверьте бэкенд)';
       case 'invalid_input':
         return 'Проверьте поля';
       default:
-        return 'Ошибка: $code';
+        return 'Ошибка: $c';
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final titles = {
+      _Step.email: 'Восстановление доступа',
+      _Step.code: 'Введите код',
+      _Step.password: 'Новый пароль',
+    };
+    final subs = {
+      _Step.email: 'Введите e-mail — пришлём 6-значный код.',
+      _Step.code: 'Мы отправили 6-значный код на $_email.',
+      _Step.password: 'Придумайте новый пароль и повторите его.',
+    };
     return Scaffold(
       appBar: AppBar(
         title: const Text('Сброс пароля'),
@@ -153,30 +180,26 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(
-                _codeSent ? 'Введите код и новый пароль' : 'Восстановление доступа',
-                style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
-              ),
+              Text(titles[_step]!,
+                  style: const TextStyle(
+                      fontSize: 22, fontWeight: FontWeight.w700)),
               const SizedBox(height: 6),
-              Text(
-                _codeSent
-                    ? 'Мы отправили 6-значный код на ваш e-mail.'
-                    : 'Введите e-mail — пришлём 6-значный код для смены пароля.',
-                style: TextStyle(color: scheme.onSurface.withOpacity(0.6)),
-              ),
+              Text(subs[_step]!,
+                  style: TextStyle(color: scheme.onSurface.withOpacity(0.6))),
               const SizedBox(height: 20),
-              TextField(
-                controller: _emailCtrl,
-                enabled: !_codeSent,
-                keyboardType: TextInputType.emailAddress,
-                decoration: const InputDecoration(
-                  labelText: 'E-mail',
-                  prefixIcon: Icon(Icons.mail_outline_rounded),
-                  border: OutlineInputBorder(),
+
+              if (_step == _Step.email)
+                TextField(
+                  controller: _emailCtrl,
+                  keyboardType: TextInputType.emailAddress,
+                  decoration: const InputDecoration(
+                    labelText: 'E-mail',
+                    prefixIcon: Icon(Icons.mail_outline_rounded),
+                    border: OutlineInputBorder(),
+                  ),
                 ),
-              ),
-              if (_codeSent) ...[
-                const SizedBox(height: 14),
+
+              if (_step == _Step.code)
                 TextField(
                   controller: _codeCtrl,
                   keyboardType: TextInputType.number,
@@ -188,7 +211,8 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
                     counterText: '',
                   ),
                 ),
-                const SizedBox(height: 14),
+
+              if (_step == _Step.password) ...[
                 TextField(
                   controller: _passCtrl,
                   obscureText: !_passVisible,
@@ -207,14 +231,33 @@ class _ForgotPasswordPageState extends State<ForgotPasswordPage> {
                   ),
                 ),
                 PasswordRequirements(password: _passCtrl.text),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _confirmCtrl,
+                  obscureText: !_passVisible,
+                  decoration: const InputDecoration(
+                    labelText: 'Повторите пароль',
+                    prefixIcon: Icon(Icons.lock_outline_rounded),
+                    border: OutlineInputBorder(),
+                  ),
+                ),
               ],
+
               const SizedBox(height: 22),
               AppButton(
-                label: _codeSent ? 'Сменить пароль' : 'Отправить код',
+                label: _step == _Step.email
+                    ? 'Отправить код'
+                    : _step == _Step.code
+                        ? 'Подтвердить код'
+                        : 'Сменить пароль',
                 loading: _loading,
-                onPressed: _codeSent ? _resetPassword : _sendCode,
+                onPressed: _step == _Step.email
+                    ? _sendCode
+                    : _step == _Step.code
+                        ? _verifyCode
+                        : _resetPassword,
               ),
-              if (_codeSent) ...[
+              if (_step == _Step.code) ...[
                 const SizedBox(height: 8),
                 TextButton(
                   onPressed: _loading ? null : _sendCode,

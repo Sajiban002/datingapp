@@ -1,5 +1,5 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter_windowmanager/flutter_windowmanager.dart';
+import 'package:flutter_windowmanager_plus/flutter_windowmanager_plus.dart';
 
 /// Защита чувствительных экранов от скриншотов и записи экрана.
 ///
@@ -12,7 +12,7 @@ class ScreenSecurity {
   static Future<void> enable() async {
     if (kIsWeb) return;
     try {
-      await FlutterWindowManager.addFlags(FlutterWindowManager.FLAG_SECURE);
+      await FlutterWindowManagerPlus.addFlags(FlutterWindowManagerPlus.FLAG_SECURE);
     } catch (_) {
       // iOS / desktop / нет плагина — игнорируем.
     }
@@ -21,7 +21,7 @@ class ScreenSecurity {
   static Future<void> disable() async {
     if (kIsWeb) return;
     try {
-      await FlutterWindowManager.clearFlags(FlutterWindowManager.FLAG_SECURE);
+      await FlutterWindowManagerPlus.clearFlags(FlutterWindowManagerPlus.FLAG_SECURE);
     } catch (_) {}
   }
 }
