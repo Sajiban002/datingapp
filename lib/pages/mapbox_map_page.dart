@@ -8,6 +8,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dating_app/config/map_config.dart';
 import 'package:dating_app/models/like_request_model.dart';
 import 'package:dating_app/models/user_model.dart';
+import 'package:dating_app/pages/user_info_page.dart';
 import 'package:dating_app/services/firestore_service.dart';
 import 'package:dating_app/services/location_service.dart';
 import 'package:dating_app/theme/theme_controller.dart';
@@ -737,6 +738,14 @@ class _MapboxMapPageState extends State<MapboxMapPage>
                 user: _selectedUser!,
                 distKm: _selectedDistKm ?? 0,
                 onClose: _closeProfile,
+                onOpen: () {
+                  final u = _selectedUser!;
+                  _closeProfile();
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => UserInfoPage(user: u)),
+                  );
+                },
                 onMessage: _closeProfile,
                 onLike: () {
                   final name = _selectedUser?.name ?? '';
@@ -1303,6 +1312,7 @@ class _MapProfileSheet extends StatelessWidget {
     required this.onClose,
     required this.onMessage,
     required this.onLike,
+    required this.onOpen,
   });
 
   final UserModel user;
@@ -1310,6 +1320,7 @@ class _MapProfileSheet extends StatelessWidget {
   final VoidCallback onClose;
   final VoidCallback onMessage;
   final VoidCallback onLike;
+  final VoidCallback onOpen;
 
   String get _distLabel =>
       distKm < 1 ? 'менее 1 км' : '${distKm.toStringAsFixed(1)} км';
@@ -1363,7 +1374,13 @@ class _MapProfileSheet extends StatelessWidget {
                               _defaultPhoto(scheme))
                       : _defaultPhoto(scheme),
                 ),
-                
+                // Тап по фото — открыть полный профиль.
+                Positioned.fill(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: onOpen,
+                  ),
+                ),
                 Positioned.fill(
                   child: IgnorePointer(
                     child: DecoratedBox(

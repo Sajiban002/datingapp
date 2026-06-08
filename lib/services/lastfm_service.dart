@@ -53,6 +53,81 @@ class LastfmService {
     }
   }
 
+  /// Догружает жанры/теги альбома через `album.getInfo` и возвращает копию
+  /// [album] с заполненным полем `genres`. Лучшие до [limit] тегов, в нижнем
+  /// регистре. Ошибки/таймауты не критичны — вернётся исходный альбом.
+  static Future<FavoriteAlbum> enrichWithGenres(
+    FavoriteAlbum album, {
+    int limit = 4,
+  }) async {
+    if (album.genres.isNotEmpty) return album;
+    final genres = await fetchGenres(
+      artist: album.artist,
+      album: album.name,
+      mbid: album.mbid,
+      limit: limit,
+    );
+    if (genres.isEmpty) return album;
+    return album.copyWith(genres: genres);
+  }
+
+  /// Список жанров/тегов альбома (lowercase). Пусто, если ключа нет или ошибка.
+  static Future<List<String>> fetchGenres({
+    required String artist,
+    required String album,
+    String? mbid,
+    int limit = 4,
+  }) async {
+    if (!LastfmConfig.hasKey) return _demoGenres(artist, album);
+    if (artist.trim().isEmpty || album.trim().isEmpty) return const [];
+
+    final uri = Uri.parse(LastfmConfig.apiBase).replace(queryParameters: {
+      'method': 'album.getinfo',
+      'api_key': LastfmConfig.apiKey,
+      'artist': artist,
+      'album': album,
+      if (mbid != null && mbid.isNotEmpty) 'mbid': mbid,
+      'autocorrect': '1',
+      'format': 'json',
+    });
+
+    try {
+      final resp = await http
+          .get(uri, headers: {'User-Agent': 'SparkDating/1.0'})
+          .timeout(const Duration(seconds: 8));
+      if (resp.statusCode != 200) return const [];
+      final body = json.decode(resp.body) as Map<String, dynamic>;
+      final tags = body['album']?['tags'];
+      final list = tags is Map ? tags['tag'] : null;
+      if (list is! List) return const [];
+      final out = <String>[];
+      for (final t in list) {
+        final name = (t is Map ? t['name'] : null)?.toString().toLowerCase().trim();
+        if (name != null && name.isNotEmpty && !out.contains(name)) {
+          out.add(name);
+        }
+        if (out.length >= limit) break;
+      }
+      return out;
+    } catch (e, st) {
+      AppLogger.e(_tag, 'fetchGenres failed', error: e, stackTrace: st);
+      return const [];
+    }
+  }
+
+  static List<String> _demoGenres(String artist, String album) {
+    final key = '${artist.toLowerCase()} ${album.toLowerCase()}';
+    if (key.contains('tame impala') || key.contains('daft punk')) {
+      return const ['psychedelic', 'electronic'];
+    }
+    if (key.contains('frank ocean')) return const ['r&b', 'soul'];
+    if (key.contains('taylor swift')) return const ['pop'];
+    if (key.contains('скриптонит') || key.contains('оксимирон')) {
+      return const ['hip-hop', 'rap'];
+    }
+    return const [];
+  }
+
   static FavoriteAlbum _parseAlbum(Map<String, dynamic> m) {
     String? pickImage(dynamic imgField) {
       if (imgField is! List) return null;

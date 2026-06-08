@@ -136,42 +136,46 @@ class FriendsService {
     final theirFriendDoc =
         _db.collection(_users).doc(fromUid).collection(_friendsSub).doc(myUid);
 
-    await _db.runTransaction((tx) async {
-      final snap = await tx.get(ref);
-      if (!snap.exists) {
-        throw StateError('Заявка не найдена');
-      }
-      final data = snap.data() ?? const {};
-      final s = FriendRequestStatusX.fromRaw(data['status'] as String?);
-      if (s != FriendRequestStatus.pending) {
-        throw StateError('Заявка уже обработана');
-      }
-      if ((data['toUid'] as String?) != myUid) {
-        throw StateError('Это не ваша заявка');
-      }
+    // Без транзакции (оптимистичная блокировка по updateTime срывала commit
+    // с failed-precondition на web). Проверяем заявку обычным чтением, затем
+    // атомарно пишем пакетом (WriteBatch).
+    final snap = await ref.get();
+    if (!snap.exists) {
+      throw StateError('Заявка не найдена');
+    }
+    final data = snap.data() ?? const {};
+    final s = FriendRequestStatusX.fromRaw(data['status'] as String?);
+    if (s != FriendRequestStatus.pending) {
+      throw StateError('Заявка уже обработана');
+    }
+    if ((data['toUid'] as String?) != myUid) {
+      throw StateError('Это не ваша заявка');
+    }
 
-      final now = FieldValue.serverTimestamp();
-      tx.update(ref, {
-        'status': FriendRequestStatus.accepted.raw,
-        'respondedAt': now,
-      });
-      tx.set(myFriendDoc, {'uid': fromUid, 'since': now});
-      tx.set(theirFriendDoc, {'uid': myUid, 'since': now});
+    final now = FieldValue.serverTimestamp();
+    final notifRef = _db.collection(_notifications).doc();
 
-      final notifRef = _db.collection(_notifications).doc();
-      tx.set(notifRef, {
-        'userId': fromUid,
-        'kind': 'friend_request_accepted',
-        'title': 'Заявка принята',
-        'body': 'Теперь вы друзья.',
-        'createdAt': now,
-        'read': false,
-        'meta': {
-          'otherUid': myUid,
-        },
-      });
+    final batch = _db.batch();
+    batch.update(ref, {
+      'status': FriendRequestStatus.accepted.raw,
+      'respondedAt': now,
     });
+    batch.set(myFriendDoc, {'uid': fromUid, 'since': now});
+    batch.set(theirFriendDoc, {'uid': myUid, 'since': now});
+    batch.set(notifRef, {
+      'userId': fromUid,
+      'kind': 'friend_request_accepted',
+      'title': 'Заявка принята',
+      'body': 'Теперь вы друзья.',
+      'createdAt': now,
+      'read': false,
+      'meta': {
+        'otherUid': myUid,
+      },
+    });
+    await batch.commit();
 
+    // Чат — best-effort: даже если не создался, заявка уже принята.
     try {
       await FirestoreService().getOrCreateOneOnOneChat(
         myUid: myUid,
@@ -180,7 +184,6 @@ class FriendsService {
     } catch (e, st) {
       AppLogger.e(_tag, 'acceptRequest chat creation failed',
           error: e, stackTrace: st);
-      rethrow;
     }
   }
 

@@ -67,6 +67,7 @@ class Entitlements {
     required this.maxAlbumPhotos,
     required this.canUseUniqueUsername,
     required this.canCustomizeProfile,
+    required this.canCustomizeAlbumGrid,
     required this.canUseGifs,
     required this.canCreateRooms,
   });
@@ -85,6 +86,11 @@ class Entitlements {
   /// Кастомная шапка профиля + кастомные стикеры.
   final bool canCustomizeProfile;
 
+  /// Сетка-конструктор фотоальбома: объединение ячеек в крупные плитки
+  /// (2×2, 3×3 и т.д.) и свободная перестановка фото. Платная возможность —
+  /// открывается с уровня Plus.
+  final bool canCustomizeAlbumGrid;
+
   /// Вставка GIF в фото/альбом.
   final bool canUseGifs;
 
@@ -93,32 +99,42 @@ class Entitlements {
 
   bool get unlimitedFriends => maxFriends < 0;
 
+  // Базовый уровень: альбом из 12 фото, но только обычная сетка 1×1 —
+  // конструктор крупных плиток недоступен.
   static const Entitlements free = Entitlements._(
     tier: SubscriptionTier.free,
     maxFriends: 5,
-    maxAlbumPhotos: 3,
+    maxAlbumPhotos: 12,
     canUseUniqueUsername: false,
     canCustomizeProfile: false,
+    canCustomizeAlbumGrid: false,
     canUseGifs: false,
     canCreateRooms: false,
   );
 
+  // Plus (обычная платная): те же 12 фото, но открывается сетка-конструктор —
+  // можно объединять ячейки в крупные плитки (2×2, 3×3) и свободно
+  // переставлять фотографии.
   static const Entitlements plus = Entitlements._(
     tier: SubscriptionTier.plus,
     maxFriends: 50,
-    maxAlbumPhotos: 9,
+    maxAlbumPhotos: 12,
     canUseUniqueUsername: true,
     canCustomizeProfile: false,
+    canCustomizeAlbumGrid: true,
     canUseGifs: false,
     canCreateRooms: false,
   );
 
+  // Pro (премиум): расширенный альбом до 24 фото, сетка-конструктор и
+  // поддержка анимированных GIF, плюс оформление профиля и комнаты.
   static const Entitlements pro = Entitlements._(
     tier: SubscriptionTier.pro,
     maxFriends: -1,
-    maxAlbumPhotos: 20,
+    maxAlbumPhotos: 24,
     canUseUniqueUsername: true,
     canCustomizeProfile: true,
+    canCustomizeAlbumGrid: true,
     canUseGifs: true,
     canCreateRooms: true,
   );
@@ -132,6 +148,66 @@ class Entitlements {
       case SubscriptionTier.pro:
         return pro;
     }
+  }
+}
+
+/// Привязанная карта в маскированном виде. Полный номер/CVC никогда не
+/// хранятся — только бренд, последние 4 цифры и срок действия для показа.
+class PaymentCard {
+  const PaymentCard({
+    required this.brand,
+    required this.last4,
+    this.expMonth,
+    this.expYear,
+  });
+
+  final String brand; // 'Visa' | 'Mastercard' | 'МИР' | 'Карта'
+  final String last4;
+  final int? expMonth;
+  final int? expYear;
+
+  String get masked => '•••• $last4';
+
+  String? get expLabel {
+    if (expMonth == null || expYear == null) return null;
+    final mm = expMonth!.toString().padLeft(2, '0');
+    final yy = (expYear! % 100).toString().padLeft(2, '0');
+    return '$mm/$yy';
+  }
+
+  Map<String, dynamic> toMap() => {
+        'brand': brand,
+        'last4': last4,
+        if (expMonth != null) 'expMonth': expMonth,
+        if (expYear != null) 'expYear': expYear,
+      };
+
+  static PaymentCard? fromMap(Map<String, dynamic>? m) {
+    if (m == null) return null;
+    final last4 = (m['last4'] as String?)?.trim() ?? '';
+    if (last4.isEmpty) return null;
+    return PaymentCard(
+      brand: (m['brand'] as String?)?.trim().isNotEmpty == true
+          ? m['brand'] as String
+          : 'Карта',
+      last4: last4,
+      expMonth: (m['expMonth'] as num?)?.toInt(),
+      expYear: (m['expYear'] as num?)?.toInt(),
+    );
+  }
+
+  /// Определяет платёжную систему по первым цифрам номера карты.
+  static String brandFromNumber(String digits) {
+    final d = digits.replaceAll(RegExp(r'\s'), '');
+    if (d.isEmpty) return 'Карта';
+    if (d.startsWith('4')) return 'Visa';
+    final two = d.length >= 2 ? int.tryParse(d.substring(0, 2)) ?? 0 : 0;
+    final four = d.length >= 4 ? int.tryParse(d.substring(0, 4)) ?? 0 : 0;
+    if (two >= 51 && two <= 55) return 'Mastercard';
+    if (two >= 22 && two <= 27) return 'Mastercard';
+    if (two == 34 || two == 37) return 'American Express';
+    if (four >= 2200 && four <= 2204) return 'МИР';
+    return 'Карта';
   }
 }
 
@@ -165,9 +241,11 @@ class SubscriptionPlan {
       monthlyPrice: 799,
       yearlyPrice: 7990,
       perks: [
+        'Сетка-конструктор альбома: крупные плитки 2×2 и 3×3',
+        'Свободная перестановка фото в альбоме',
+        'До 12 фото в альбоме',
         'До 50 друзей',
         'Уникальный @username',
-        'До 9 фото в альбоме',
         'Без рекламы',
       ],
     ),
@@ -178,9 +256,10 @@ class SubscriptionPlan {
       monthlyPrice: 1299,
       yearlyPrice: 12990,
       perks: [
-        'Безлимит друзей',
-        'Уникальный @username',
-        'До 20 фото и GIF в альбоме',
+        'Расширенный альбом — до 24 фото',
+        'Анимированные GIF в альбоме',
+        'Сетка-конструктор: плитки 2×2, 3×3 и перестановка',
+        'Безлимит друзей и уникальный @username',
         'Оформление профиля: шапка и стикеры',
         'Создание чат-комнат',
       ],

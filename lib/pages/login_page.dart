@@ -7,7 +7,8 @@ import 'package:dating_app/widgets/app_button.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
-const _kPrimary = Color(0xFFFF5A5F);
+// Единый бренд-коралл (как в AppColors.brand) — без розового разнобоя.
+const _kPrimary = Color(0xFFF54E5E);
 
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});

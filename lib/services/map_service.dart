@@ -2,9 +2,11 @@
 import 'dart:math' as math;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dating_app/models/user_model.dart';
+import 'package:dating_app/utils/app_logger.dart';
 import 'package:geolocator/geolocator.dart';
 
 class MapService {
+  static const String _tag = 'MapService';
   static const double _earthRadiusKm = 6371.0;
 
   static double calculateDistance(
@@ -86,7 +88,7 @@ class MapService {
     try {
       bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
       if (!serviceEnabled) {
-        print('⚠️ Службы геолокации отключены');
+        AppLogger.w(_tag, 'Службы геолокации отключены');
         return null;
       }
 
@@ -94,13 +96,13 @@ class MapService {
       if (permission == LocationPermission.denied) {
         permission = await Geolocator.requestPermission();
         if (permission == LocationPermission.denied) {
-          print('⚠️ Разрешение на геолокацию отклонено');
+          AppLogger.w(_tag, 'Разрешение на геолокацию отклонено');
           return null;
         }
       }
 
       if (permission == LocationPermission.deniedForever) {
-        print('⚠️ Разрешение на геолокацию отклонено навсегда');
+        AppLogger.w(_tag, 'Разрешение на геолокацию отклонено навсегда');
         return null;
       }
 
@@ -108,7 +110,7 @@ class MapService {
         desiredAccuracy: LocationAccuracy.high,
       );
     } catch (e) {
-      print('❌ Ошибка получения геолокации: $e');
+      AppLogger.e(_tag, 'getCurrentPosition failed', error: e);
       return null;
     }
   }

@@ -30,7 +30,7 @@ import 'package:dating_app/services/video_note_service.dart';
 import 'package:dating_app/widgets/report_user_sheet.dart';
 import 'package:dating_app/widgets/sticker_picker_sheet.dart';
 import 'package:dating_app/widgets/video_note_bubble.dart';
-import 'package:dating_app/widgets/video_note_recorder.dart';
+import 'package:dating_app/widgets/hold_to_record_video_button.dart';
 import 'package:dating_app/widgets/voice_player_bubble.dart';
 import 'package:dating_app/widgets/voice_recorder_button.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -402,14 +402,8 @@ class _ChatPageState extends State<ChatPage> {
     }
   }
 
-  Future<void> _recordAndSendVideoNote() async {
-    if (_uploadingVideoNote) return;
-    if (!_meVerified) {
-      _showVerifiedRequired('видео-кружки');
-      return;
-    }
-    final result = await openVideoNoteRecorder(context);
-    if (result == null || !mounted) return;
+  Future<void> _uploadAndSendVideoNote(VideoNoteRecordingResult result) async {
+    if (_uploadingVideoNote || !mounted) return;
     setState(() => _uploadingVideoNote = true);
     try {
       final uploader = VideoNoteService();
@@ -1418,16 +1412,45 @@ class _ChatPageState extends State<ChatPage> {
                     )
                   : Icon(Icons.photo_outlined, color: theme.subtleText),
             ),
-            IconButton(
-              tooltip: 'Видео-кружок',
-              onPressed: _uploadingVideoNote ? null : _recordAndSendVideoNote,
-              icon: _uploadingVideoNote
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: _uploadingVideoNote
                   ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2.2),
+                      width: 24,
+                      height: 24,
+                      child: Padding(
+                        padding: EdgeInsets.all(3),
+                        child:
+                            CircularProgressIndicator(strokeWidth: 2.2),
+                      ),
                     )
-                  : Icon(Icons.videocam_rounded, color: theme.subtleText),
+                  : HoldToRecordVideoButton(
+                      canRecord: _meVerified && !_uploadingVideoNote,
+                      iconColor: theme.subtleText,
+                      onBlockedTap: () =>
+                          _showVerifiedRequired('видео-кружки'),
+                      onHint: () {
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text(
+                                'Удерживайте кнопку, чтобы записать кружок'),
+                            behavior: SnackBarBehavior.floating,
+                            duration: Duration(seconds: 2),
+                          ),
+                        );
+                      },
+                      onError: (msg) {
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(msg),
+                            behavior: SnackBarBehavior.floating,
+                          ),
+                        );
+                      },
+                      onRecorded: _uploadAndSendVideoNote,
+                    ),
             ),
             Expanded(
               child: TextField(

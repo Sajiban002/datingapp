@@ -6,7 +6,8 @@ import 'package:dating_app/widgets/password_requirements.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
-const _kPrimary = Color(0xFFFF5A5F);
+// Единый бренд-коралл (как в AppColors.brand) — без розового разнобоя.
+const _kPrimary = Color(0xFFF54E5E);
 
 enum _Step { email, code, password }
 

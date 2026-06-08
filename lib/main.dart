@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dating_app/pages/auth_wrapper.dart';
 import 'package:dating_app/pages/onboarding_intro_page.dart';
 import 'package:dating_app/firebase_options.dart';
+import 'package:dating_app/services/dnd_service.dart';
 import 'package:dating_app/services/in_app_banner_service.dart';
 import 'package:dating_app/services/presence_service.dart';
 import 'package:dating_app/services/token_service.dart';
@@ -62,6 +63,7 @@ Future<void> main() async {
 
     await initializeDateFormatting('ru', null);
     await themeController.load();
+    await DndService.instance.load();
     AppTheme.precache();
 
     runApp(const SparkApp());

@@ -2,6 +2,7 @@
 import 'dart:math' as math;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:dating_app/models/album_layout.dart';
 import 'package:dating_app/models/chat_model.dart';
 import 'package:dating_app/models/like_request_model.dart';
 import 'package:dating_app/models/user_model.dart';
@@ -122,6 +123,21 @@ class FirestoreService {
     }
   }
 
+  /// Сохраняет всю раскладку альбома из конструктора: одновременно
+  /// обновляет `photoAlbum` (порядок URL — источник правды о фото) и
+  /// `albumLayout` (размеры/порядок плиток для сетки).
+  Future<void> saveAlbum(String userId, List<AlbumTile> tiles) async {
+    try {
+      await _db.collection(_usersCollection).doc(userId).update({
+        'photoAlbum': tiles.map((t) => t.url).toList(),
+        'albumLayout': AlbumLayout.serialize(tiles),
+      });
+    } catch (e, st) {
+      AppLogger.e(_tag, 'saveAlbum failed', error: e, stackTrace: st);
+      rethrow;
+    }
+  }
+
   Future<void> updateUserAbout(String userId, String about) async {
     try {
       await _db
@@ -184,6 +200,8 @@ class FirestoreService {
       final meDocSnap =
           await _db.collection(_usersCollection).doc(currentUserId).get();
       final myCountry = _normCountry(meDocSnap.data()?['country']);
+      // Мои координаты — нужны для «приграничного» подбора по близости.
+      final myLoc = me?.location ?? (meDocSnap.data()?['location'] as GeoPoint?);
 
       final swipesSnapshot = await _db
           .collection(_usersCollection)
@@ -229,8 +247,12 @@ class FirestoreService {
           if (until.isAfter(DateTime.now())) continue;
         }
 
-        // Гео-фильтр: только пользователи своей страны.
-        if (_normCountry(data['country']) != myCountry) continue;
+        // Умный гео-подбор: показываем (а) людей своей страны и
+        // (б) близких по координатам даже из соседней страны — например
+        // Актобе ↔ Оренбург. Если человек один в своей стране и рядом
+        // никого нет (напр. одинокий юзер из Нидерландов) — лента будет
+        // пустой, и это ожидаемо.
+        if (!_geoEligible(myCountry, myLoc, data)) continue;
 
         final candidate = UserModel.fromFirestore(doc);
         final score = _scoreProfile(
@@ -359,21 +381,58 @@ class FirestoreService {
       return 0.0;
     }
     double jaccard(Set<String> a, Set<String> b) {
+      if (a.isEmpty || b.isEmpty) return 0.0;
       final u = a.union(b).length;
       return u == 0 ? 0.0 : a.intersection(b).length / u;
     }
+    // Совпадение по трём сигналам: альбом (название), исполнитель и жанр.
     final albumsA = mine.map((e) => e.key).toSet();
     final albumsB = theirs.map((e) => e.key).toSet();
     final artistsA = mine.map((e) => e.artist.toLowerCase().trim()).toSet();
     final artistsB = theirs.map((e) => e.artist.toLowerCase().trim()).toSet();
-    final albumScore = jaccard(albumsA, albumsB);   
-    final artistScore = jaccard(artistsA, artistsB); 
-    return (albumScore * 0.7 + artistScore * 0.3).clamp(0.0, 1.0);
+    final genresA = mine.expand((e) => e.genres).toSet();
+    final genresB = theirs.expand((e) => e.genres).toSet();
+
+    final albumScore = jaccard(albumsA, albumsB);
+    final artistScore = jaccard(artistsA, artistsB);
+    final genreScore = jaccard(genresA, genresB);
+
+    // Если у кого-то нет жанров (старые записи) — вес жанра переносим на
+    // альбом/исполнителя, чтобы оценка не занижалась.
+    final hasGenres = genresA.isNotEmpty && genresB.isNotEmpty;
+    if (!hasGenres) {
+      return (albumScore * 0.7 + artistScore * 0.3).clamp(0.0, 1.0);
+    }
+    return (albumScore * 0.5 + artistScore * 0.25 + genreScore * 0.25)
+        .clamp(0.0, 1.0);
   }
 
   String _normCountry(dynamic c) {
     final v = (c as String?)?.trim().toLowerCase() ?? '';
     return v.isEmpty ? 'казахстан' : v;
+  }
+
+  /// Радиус «приграничной» близости: люди из соседней страны попадают в
+  /// ленту, если живут не дальше этого расстояния (Актобе ↔ Оренбург ≈ 130 км).
+  static const double _kCrossBorderRadiusKm = 300.0;
+
+  /// Подходит ли кандидат по гео: своя страна — всегда; чужая — только если
+  /// он близко по координатам. Если координат нет, остаёмся в рамках страны.
+  bool _geoEligible(
+      String myCountry, GeoPoint? myLoc, Map<String, dynamic> data) {
+    final otherCountry = _normCountry(data['country']);
+    if (otherCountry == myCountry) return true;
+
+    final otherLoc = data['location'];
+    if (myLoc == null || otherLoc is! GeoPoint) return false;
+
+    final d = GeoUtils.distanceKm(
+      myLoc.latitude,
+      myLoc.longitude,
+      otherLoc.latitude,
+      otherLoc.longitude,
+    );
+    return d <= _kCrossBorderRadiusKm;
   }
 
   /// Свежесть активности пользователя.

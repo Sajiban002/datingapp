@@ -1,4 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:dating_app/models/album_layout.dart';
 import 'package:dating_app/models/subscription.dart';
 
 enum Gender { male, female, other }
@@ -53,6 +54,10 @@ class UserModel {
   final String? coverImageUrl;
   final List<String>? photoAlbum;
 
+  /// Раскладка фотоальбома (размеры/порядок плиток для сетки-конструктора).
+  /// null/пусто — альбом показывается обычной сеткой 1×1.
+  final List<AlbumTile>? albumLayout;
+
   final List<FavoriteAlbum>? favoriteAlbums;
 
   final bool isProfileComplete;
@@ -80,6 +85,9 @@ class UserModel {
 
   /// До какого момента действует платная подписка. null — бессрочно/нет.
   final DateTime? subscriptionUntil;
+
+  /// Привязанная карта (маскированная) — для показа в настройках подписки.
+  final PaymentCard? paymentCard;
 
   // ── Поведенческие сигналы для алгоритма SPARK 2.0 ──
   /// ELO-привлекательность: растёт, когда пользователя лайкают, падает при
@@ -110,6 +118,7 @@ class UserModel {
     this.avatarUrl,
     this.coverImageUrl,
     this.photoAlbum,
+    this.albumLayout,
     this.favoriteAlbums,
     required this.isProfileComplete,
     this.createdAt,
@@ -126,6 +135,7 @@ class UserModel {
     this.showOnMap,
     this.subscriptionTier = SubscriptionTier.free,
     this.subscriptionUntil,
+    this.paymentCard,
     this.desirability = 1000.0,
     this.swipeCount = 0,
     this.likeRate = 0.5,
@@ -200,6 +210,9 @@ class UserModel {
       photoAlbum: (data['photoAlbum'] as List<dynamic>?)
           ?.map((e) => e.toString())
           .toList(),
+      albumLayout: data['albumLayout'] is List
+          ? AlbumLayout.parse(data['albumLayout'])
+          : null,
       favoriteAlbums: (data['favoriteAlbums'] as List<dynamic>?)
           ?.map((e) => FavoriteAlbum.fromMap(
                 Map<String, dynamic>.from(e as Map),
@@ -233,6 +246,10 @@ class UserModel {
           SubscriptionTierX.fromRaw(data['subscriptionTier'] as String?),
       subscriptionUntil:
           (data['subscriptionUntil'] as Timestamp?)?.toDate(),
+      paymentCard: data['paymentCard'] is Map
+          ? PaymentCard.fromMap(
+              Map<String, dynamic>.from(data['paymentCard'] as Map))
+          : null,
       desirability: (data['desirability'] as num?)?.toDouble() ?? 1000.0,
       swipeCount: (data['swipeCount'] as num?)?.toInt() ?? 0,
       likeRate: (data['likeRate'] as num?)?.toDouble() ?? 0.5,
@@ -256,6 +273,8 @@ class UserModel {
       if (avatarUrl != null) "avatarUrl": avatarUrl,
       if (coverImageUrl != null) "coverImageUrl": coverImageUrl,
       if (photoAlbum != null) "photoAlbum": photoAlbum,
+      if (albumLayout != null)
+        "albumLayout": AlbumLayout.serialize(albumLayout!),
       if (favoriteAlbums != null)
         "favoriteAlbums": favoriteAlbums!.map((a) => a.toMap()).toList(),
       "isProfileComplete": isProfileComplete,
@@ -276,6 +295,7 @@ class UserModel {
       "subscriptionTier": subscriptionTier.raw,
       if (subscriptionUntil != null)
         "subscriptionUntil": Timestamp.fromDate(subscriptionUntil!),
+      if (paymentCard != null) "paymentCard": paymentCard!.toMap(),
     };
   }
 
@@ -292,6 +312,7 @@ class UserModel {
     String? avatarUrl,
     String? coverImageUrl,
     List<String>? photoAlbum,
+    List<AlbumTile>? albumLayout,
     List<FavoriteAlbum>? favoriteAlbums,
     bool? isProfileComplete,
     DateTime? createdAt,
@@ -308,6 +329,7 @@ class UserModel {
     bool? showOnMap,
     SubscriptionTier? subscriptionTier,
     DateTime? subscriptionUntil,
+    PaymentCard? paymentCard,
     double? desirability,
     int? swipeCount,
     double? likeRate,
@@ -326,6 +348,7 @@ class UserModel {
       avatarUrl: avatarUrl ?? this.avatarUrl,
       coverImageUrl: coverImageUrl ?? this.coverImageUrl,
       photoAlbum: photoAlbum ?? this.photoAlbum,
+      albumLayout: albumLayout ?? this.albumLayout,
       favoriteAlbums: favoriteAlbums ?? this.favoriteAlbums,
       isProfileComplete: isProfileComplete ?? this.isProfileComplete,
       createdAt: createdAt ?? this.createdAt,
@@ -344,6 +367,7 @@ class UserModel {
       showOnMap: showOnMap ?? this.showOnMap,
       subscriptionTier: subscriptionTier ?? this.subscriptionTier,
       subscriptionUntil: subscriptionUntil ?? this.subscriptionUntil,
+      paymentCard: paymentCard ?? this.paymentCard,
       desirability: desirability ?? this.desirability,
       swipeCount: swipeCount ?? this.swipeCount,
       likeRate: likeRate ?? this.likeRate,
@@ -359,15 +383,30 @@ class FavoriteAlbum {
   final String? mbid;
   final String? url;
 
+  /// Жанры/теги из Last.fm (album.getInfo → toptags). Нужны алгоритму, чтобы
+  /// подбирать людей со схожим вкусом не только по альбому и автору, но и по
+  /// жанру музыки. Хранятся в нижнем регистре.
+  final List<String> genres;
+
   const FavoriteAlbum({
     required this.name,
     required this.artist,
     this.imageUrl,
     this.mbid,
     this.url,
+    this.genres = const [],
   });
 
   String get key => '${artist.toLowerCase()}::${name.toLowerCase()}';
+
+  FavoriteAlbum copyWith({List<String>? genres}) => FavoriteAlbum(
+        name: name,
+        artist: artist,
+        imageUrl: imageUrl,
+        mbid: mbid,
+        url: url,
+        genres: genres ?? this.genres,
+      );
 
   Map<String, dynamic> toMap() => {
         'name': name,
@@ -375,6 +414,7 @@ class FavoriteAlbum {
         if (imageUrl != null) 'imageUrl': imageUrl,
         if (mbid != null) 'mbid': mbid,
         if (url != null) 'url': url,
+        if (genres.isNotEmpty) 'genres': genres,
       };
 
   factory FavoriteAlbum.fromMap(Map<String, dynamic> m) => FavoriteAlbum(
@@ -383,6 +423,11 @@ class FavoriteAlbum {
         imageUrl: m['imageUrl'] as String?,
         mbid: m['mbid'] as String?,
         url: m['url'] as String?,
+        genres: (m['genres'] as List<dynamic>?)
+                ?.map((e) => e.toString().toLowerCase().trim())
+                .where((e) => e.isNotEmpty)
+                .toList() ??
+            const [],
       );
 }
 

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:collection';
 
+import 'package:dating_app/services/dnd_service.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
@@ -29,6 +30,9 @@ class InAppBanner {
   static OverlayEntry? _current;
 
   static void show(BannerPayload payload) {
+    // Режим «Не беспокоить» — гасим все баннеры (звонки идут отдельно).
+    if (DndService.instance.isOn) return;
+
     final overlay = navigatorKey.currentState?.overlay;
     if (overlay == null) return;
 

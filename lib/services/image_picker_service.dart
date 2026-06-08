@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:dating_app/utils/media_limits.dart';
 import 'package:dating_app/widgets/image_cropper_page.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
@@ -27,14 +28,18 @@ class ImagePickerService {
   Future<bool> _requestGalleryPermission() async {
     if (kIsWeb) return true;
     if (Platform.isAndroid) {
-      final status = await Permission.photos.status;
-      if (status.isGranted) return true;
-      if (status.isPermanentlyDenied) {
-        await openAppSettings();
-        return false;
-      }
-      final result = await Permission.photos.request();
-      return result.isGranted;
+      // image_picker использует системный Photo Picker, которому разрешение
+      // на хранилище не требуется. На старых Android (до 13) пробуем запросить
+      // photos/storage, но НЕ блокируем выбор — пикер откроется в любом случае.
+      try {
+        if (!await Permission.photos.isGranted) {
+          await Permission.photos.request();
+        }
+        if (!await Permission.storage.isGranted) {
+          await Permission.storage.request();
+        }
+      } catch (_) {}
+      return true;
     }
     return true;
   }
@@ -51,6 +56,8 @@ class ImagePickerService {
 
   /// Выбор GIF без пересжатия (иначе анимация теряется).
   /// Возвращает File (mobile) или Uint8List (web), либо null.
+  /// Может вернуть [notGifSentinel] (выбран не-GIF) или [gifTooLargeSentinel]
+  /// (GIF больше [MediaLimits.maxGifBytes]).
   Future<dynamic> pickGif() async {
     if (!await _requestGalleryPermission()) return null;
     try {
@@ -61,8 +68,12 @@ class ImagePickerService {
       final isGif = picked.name.toLowerCase().endsWith('.gif') ||
           picked.mimeType == 'image/gif';
       if (!isGif) return notGifSentinel;
+      final bytes = await picked.readAsBytes();
+      if (bytes.length > MediaLimits.maxGifBytes) {
+        return gifTooLargeSentinel;
+      }
       if (kIsWeb) {
-        return Uint8List.fromList(await picked.readAsBytes());
+        return Uint8List.fromList(bytes);
       }
       return File(picked.path);
     } catch (_) {
@@ -72,6 +83,9 @@ class ImagePickerService {
 
   /// Маркер «выбран не-GIF файл».
   static const Object notGifSentinel = 'NOT_GIF';
+
+  /// Маркер «GIF слишком большой».
+  static const Object gifTooLargeSentinel = 'GIF_TOO_LARGE';
 
   Future<dynamic> _pick(ImageSource source) async {
     try {

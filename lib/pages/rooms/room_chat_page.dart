@@ -12,7 +12,7 @@ import 'package:dating_app/utils/storage_error.dart';
 import 'package:dating_app/widgets/message_actions_overlay.dart';
 import 'package:dating_app/widgets/sticker_picker_sheet.dart';
 import 'package:dating_app/widgets/video_note_bubble.dart';
-import 'package:dating_app/widgets/video_note_recorder.dart';
+import 'package:dating_app/widgets/hold_to_record_video_button.dart';
 import 'package:dating_app/widgets/voice_player_bubble.dart';
 import 'package:dating_app/widgets/voice_recorder_button.dart';
 import 'package:flutter/material.dart';
@@ -145,24 +145,22 @@ class _RoomChatPageState extends State<RoomChatPage> {
     }
   }
 
-  Future<void> _recordAndSendVideoNote() async {
-    if (_uploadingVideoNote) return;
-    if (!widget.me.hasVerificationBadge) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: const Text(
-            'Чтобы отправлять видео-кружки, нужна верификация. '
-            'Открой профиль → «Верификация».',
-          ),
-          backgroundColor: AppColors.warning,
-          behavior: SnackBarBehavior.floating,
-          duration: const Duration(seconds: 4),
+  void _showVideoNoteVerifyRequired() {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: const Text(
+          'Чтобы отправлять видео-кружки, нужна верификация. '
+          'Открой профиль → «Верификация».',
         ),
-      );
-      return;
-    }
-    final result = await openVideoNoteRecorder(context);
-    if (result == null || !mounted) return;
+        backgroundColor: AppColors.warning,
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 4),
+      ),
+    );
+  }
+
+  Future<void> _uploadAndSendVideoNote(VideoNoteRecordingResult result) async {
+    if (_uploadingVideoNote || !mounted) return;
     setState(() => _uploadingVideoNote = true);
     try {
       final uploader = VideoNoteService();
@@ -664,17 +662,44 @@ class _RoomChatPageState extends State<RoomChatPage> {
             onPressed: _pickAndSendSticker,
             icon: Icon(Icons.emoji_emotions_outlined, color: theme.subtleText),
           ),
-          IconButton(
-            tooltip: 'Видео-кружок',
-            onPressed:
-                _uploadingVideoNote ? null : _recordAndSendVideoNote,
-            icon: _uploadingVideoNote
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: _uploadingVideoNote
                 ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2.2),
+                    width: 24,
+                    height: 24,
+                    child: Padding(
+                      padding: EdgeInsets.all(3),
+                      child: CircularProgressIndicator(strokeWidth: 2.2),
+                    ),
                   )
-                : Icon(Icons.videocam_rounded, color: theme.subtleText),
+                : HoldToRecordVideoButton(
+                    canRecord: widget.me.hasVerificationBadge &&
+                        !_uploadingVideoNote,
+                    iconColor: theme.subtleText,
+                    onBlockedTap: _showVideoNoteVerifyRequired,
+                    onHint: () {
+                      if (!mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text(
+                              'Удерживайте кнопку, чтобы записать кружок'),
+                          behavior: SnackBarBehavior.floating,
+                          duration: Duration(seconds: 2),
+                        ),
+                      );
+                    },
+                    onError: (msg) {
+                      if (!mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(msg),
+                          behavior: SnackBarBehavior.floating,
+                        ),
+                      );
+                    },
+                    onRecorded: _uploadAndSendVideoNote,
+                  ),
           ),
           Expanded(
             child: TextField(

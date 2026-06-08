@@ -1,8 +1,10 @@
 import 'dart:async';
 
+import 'package:dating_app/models/album_layout.dart';
 import 'package:dating_app/models/friend_request_model.dart';
 import 'package:dating_app/models/user_model.dart';
 import 'package:dating_app/pages/chat_page.dart';
+import 'package:dating_app/widgets/album_grid.dart';
 import 'package:dating_app/services/firestore_service.dart';
 import 'package:dating_app/services/friends_service.dart';
 import 'package:dating_app/services/moderation_service.dart';
@@ -693,8 +695,10 @@ class _PhotoAlbumTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final photos = user.photoAlbum ?? const <String>[];
+    final tiles =
+        AlbumLayout.reconcile(photos, user.albumLayout ?? const <AlbumTile>[]);
 
-    if (photos.isEmpty) {
+    if (tiles.isEmpty) {
       return _EmptyTab(
         icon: Icons.photo_library_outlined,
         title: 'Альбом пуст',
@@ -716,7 +720,7 @@ class _PhotoAlbumTab extends StatelessWidget {
                   color: scheme.onSurface),
             ),
             Text(
-              '${photos.length}',
+              '${tiles.length}',
               style: TextStyle(
                   fontSize: 14,
                   color: scheme.onSurface.withOpacity(0.65)),
@@ -724,74 +728,8 @@ class _PhotoAlbumTab extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 12),
-        GridView.builder(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 3,
-            crossAxisSpacing: 8,
-            mainAxisSpacing: 8,
-            childAspectRatio: 1,
-          ),
-          itemCount: photos.length,
-          itemBuilder: (context, i) => _PhotoTile(
-            url: photos[i],
-            onTap: () => _openViewer(context, photos, i),
-          ),
-        ),
+        AlbumGridView(tiles: tiles),
       ],
-    );
-  }
-
-  void _openViewer(BuildContext context, List<String> photos, int startIndex) {
-    final controller = PageController(initialPage: startIndex);
-    showDialog(
-      context: context,
-      barrierColor: Colors.black.withOpacity(0.9),
-      builder: (_) => Stack(
-        children: [
-          PageView.builder(
-            controller: controller,
-            itemCount: photos.length,
-            itemBuilder: (_, i) => Center(
-              child: InteractiveViewer(
-                child: Image.network(photos[i], fit: BoxFit.contain),
-              ),
-            ),
-          ),
-          Positioned(
-            top: 40,
-            right: 16,
-            child: IconButton(
-              icon: const Icon(Icons.close, color: Colors.white, size: 28),
-              onPressed: () => Navigator.pop(context),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _PhotoTile extends StatelessWidget {
-  const _PhotoTile({required this.url, required this.onTap});
-  final String url;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return GestureDetector(
-      onTap: onTap,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(12),
-        child: Image.network(
-          url,
-          fit: BoxFit.cover,
-          errorBuilder: (_, __, ___) =>
-              Container(color: scheme.surfaceContainerHighest),
-        ),
-      ),
     );
   }
 }

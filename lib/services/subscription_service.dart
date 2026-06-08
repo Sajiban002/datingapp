@@ -108,4 +108,23 @@ class SubscriptionService {
       'subscriptionUpdatedAt': FieldValue.serverTimestamp(),
     }, SetOptions(merge: true));
   }
+
+  /// Сохраняет маскированную карту покупателя для показа в настройках.
+  /// Никогда не храним полный номер/CVC — только бренд, последние 4 и срок.
+  Future<void> saveCard(PaymentCard card, {String? uid}) async {
+    final userId = uid ?? _auth.currentUser?.uid;
+    if (userId == null) return;
+    await _db.collection(_users).doc(userId).set({
+      'paymentCard': card.toMap(),
+    }, SetOptions(merge: true));
+  }
+
+  /// Удаляет привязанную карту.
+  Future<void> removeCard({String? uid}) async {
+    final userId = uid ?? _auth.currentUser?.uid;
+    if (userId == null) return;
+    await _db.collection(_users).doc(userId).set({
+      'paymentCard': FieldValue.delete(),
+    }, SetOptions(merge: true));
+  }
 }

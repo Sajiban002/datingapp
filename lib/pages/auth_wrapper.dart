@@ -77,22 +77,31 @@ class _AuthGate extends StatelessWidget {
   }
 }
 
-class _UserGate extends StatelessWidget {
+class _UserGate extends StatefulWidget {
   const _UserGate({required this.uid});
   final String uid;
 
   @override
+  State<_UserGate> createState() => _UserGateState();
+}
+
+class _UserGateState extends State<_UserGate> {
+  late final Stream<DocumentSnapshot<Map<String, dynamic>>> _stream =
+      FirebaseFirestore.instance
+          .collection('users')
+          .doc(widget.uid)
+          .snapshots();
+
+  /// Как только профиль подтверждён завершённым, мы больше никогда не
+  /// возвращаем экран настройки из-за случайного «пустого» кадра снапшота —
+  /// именно из-за него экран «Настройка профиля» мелькал при входе.
+  bool _sawComplete = false;
+
+  @override
   Widget build(BuildContext context) {
     return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
-      stream: FirebaseFirestore.instance
-          .collection('users')
-          .doc(uid)
-          .snapshots(),
+      stream: _stream,
       builder: (context, snap) {
-        if (snap.connectionState == ConnectionState.waiting && !snap.hasData) {
-          return const _LoadingScreen();
-        }
-
         if (snap.hasError) {
           return _ErrorRetry(
             message: 'Не удалось проверить профиль.',
@@ -100,24 +109,46 @@ class _UserGate extends StatelessWidget {
           );
         }
 
-        final data = snap.data?.data() ?? const <String, dynamic>{};
+        final doc = snap.data;
+        // Снапшота ещё нет — ждём, не показывая ничего «лишнего».
+        if (doc == null) return const _LoadingScreen();
 
-        final ts = data['bannedUntil'];
-        DateTime? bannedUntil;
-        if (ts is Timestamp) bannedUntil = ts.toDate();
-        final isBanned =
-            bannedUntil != null && bannedUntil.isAfter(DateTime.now());
-        if (isBanned) {
-          return _BannedScreen(
-            until: bannedUntil,
-            reason: data['banReason'] as String?,
-          );
+        final data = doc.exists
+            ? (doc.data() ?? const <String, dynamic>{})
+            : const <String, dynamic>{};
+
+        // Бан проверяем только по реально существующему документу.
+        if (doc.exists) {
+          final ts = data['bannedUntil'];
+          DateTime? bannedUntil;
+          if (ts is Timestamp) bannedUntil = ts.toDate();
+          if (bannedUntil != null && bannedUntil.isAfter(DateTime.now())) {
+            return _BannedScreen(
+              until: bannedUntil,
+              reason: data['banReason'] as String?,
+            );
+          }
         }
 
-        final complete = data['isProfileComplete'] == true;
-        if (!complete) return const ProfileSetupPage();
+        final complete = doc.exists && data['isProfileComplete'] == true;
+        if (complete) {
+          _sawComplete = true;
+          return const MainNavigationPage();
+        }
 
-        return const MainNavigationPage();
+        // Уже были в приложении в этой сессии — не выкидываем на настройку
+        // из-за промежуточного «пустого» снапшота.
+        if (_sawComplete) return const MainNavigationPage();
+
+        // Первый снапшот ещё «оседает» — показываем загрузку, а не форму.
+        // Это и убирает мелькание экрана настройки при входе.
+        if (snap.connectionState == ConnectionState.waiting) {
+          return const _LoadingScreen();
+        }
+
+        // Подтверждённое состояние: пользователь авторизован, но профиль
+        // действительно не заполнен (новый аккаунт) — ведём на настройку.
+        return const ProfileSetupPage();
       },
     );
   }

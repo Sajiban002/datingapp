@@ -6,8 +6,8 @@ import 'package:dating_app/widgets/online_dot.dart';
 import 'package:flutter/material.dart';
 
 /// Карточка анкеты в ленте свайпа. Чистый, «как в популярных приложениях»
-/// вид: крупное фото, мягкий градиент снизу, имя/возраст, аккуратные чипы
-/// (город, статус, музыкальный вкус) без лишнего розового шума.
+/// вид: крупное фото-аватар, мягкий градиент снизу, имя/возраст и аккуратный
+/// раздел-превью фотоальбома. Без лишнего розового шума и перегруза.
 class ProfileCard extends StatelessWidget {
   final UserModel user;
   final bool isLocalImage;
@@ -19,6 +19,15 @@ class ProfileCard extends StatelessWidget {
   }) : super(key: key);
 
   static const double _radius = 28;
+
+  /// Фото альбома для превью на карточке — без дубля аватарки.
+  List<String> get _albumPreview {
+    final album = user.photoAlbum ?? const <String>[];
+    final avatar = user.avatarUrl;
+    return album
+        .where((u) => u.isNotEmpty && u != avatar)
+        .toList(growable: false);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -48,15 +57,6 @@ class ProfileCard extends StatelessWidget {
             children: [
               _buildMainImage(),
               _buildOverlay(),
-              if ((user.photoAlbum?.length ?? 0) > 1)
-                Positioned(
-                  top: 14,
-                  right: 14,
-                  child: _GlassChip(
-                    icon: Icons.photo_library_rounded,
-                    label: '${user.photoAlbum!.length}',
-                  ),
-                ),
               Positioned(
                 left: 18,
                 right: 18,
@@ -127,11 +127,11 @@ class ProfileCard extends StatelessWidget {
             colors: [
               Colors.transparent,
               Color(0x11000000),
-              Color(0xCC000000),
+              Color(0xD9000000),
             ],
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            stops: [0.5, 0.74, 1.0],
+            stops: [0.42, 0.66, 1.0],
           ),
         ),
       ),
@@ -139,11 +139,15 @@ class ProfileCard extends StatelessWidget {
   }
 
   Widget _buildUserInfo(BuildContext context) {
-    final albums = user.favoriteAlbums ?? const [];
+    final album = _albumPreview;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
+        if (album.isNotEmpty) ...[
+          _AlbumStrip(urls: album, isLocal: isLocalImage),
+          const SizedBox(height: 14),
+        ],
         Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
@@ -175,14 +179,6 @@ class ProfileCard extends StatelessWidget {
               const Icon(Icons.verified_rounded,
                   color: Color(0xFF4FC3F7), size: 19),
             ],
-            if (user.avatarModerated) ...[
-              const SizedBox(width: 5),
-              const Tooltip(
-                message: 'Фото проверено компьютерным зрением',
-                child: Icon(Icons.gpp_good_rounded,
-                    color: Color(0xFF2EE6A1), size: 17),
-              ),
-            ],
             if (user.isPro) ...[
               const SizedBox(width: 6),
               const _TierBadge(label: 'PRO', color: Color(0xFFFFC042)),
@@ -192,16 +188,10 @@ class ProfileCard extends StatelessWidget {
             ],
           ],
         ),
-        const SizedBox(height: 9),
-        Wrap(
-          spacing: 7,
-          runSpacing: 7,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            if (user.city != null && user.city!.isNotEmpty)
-              _GlassChip(icon: Icons.location_on_rounded, label: user.city!),
-          ],
-        ),
+        if (user.city != null && user.city!.isNotEmpty) ...[
+          const SizedBox(height: 9),
+          _GlassChip(icon: Icons.location_on_rounded, label: user.city!),
+        ],
         if (user.about != null && user.about!.trim().isNotEmpty) ...[
           const SizedBox(height: 9),
           Text(
@@ -216,26 +206,117 @@ class ProfileCard extends StatelessWidget {
             ),
           ),
         ],
-        if (albums.isNotEmpty) ...[
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 7,
-            runSpacing: 7,
-            children: [
-              for (final a in albums.take(3))
-                _GlassChip(
-                  icon: Icons.music_note_rounded,
-                  label: a.name.isNotEmpty ? a.name : a.artist,
-                ),
-            ],
-          ),
-        ],
       ],
     );
   }
 }
 
-/// Полупрозрачный «стеклянный» чип поверх фото.
+/// Горизонтальный раздел-превью фотоальбома поверх карточки. Показывает до
+/// четырёх миниатюр; на последней — счётчик «+N», если фото больше.
+class _AlbumStrip extends StatelessWidget {
+  const _AlbumStrip({required this.urls, this.isLocal = false});
+
+  final List<String> urls;
+  final bool isLocal;
+
+  static const double _tile = 58;
+  static const int _maxShown = 4;
+
+  @override
+  Widget build(BuildContext context) {
+    final show = urls.take(_maxShown).toList();
+    final extra = urls.length - show.length;
+
+    return SizedBox(
+      height: _tile,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 0; i < show.length; i++) ...[
+            if (i > 0) const SizedBox(width: 8),
+            _Thumb(
+              url: show[i],
+              size: _tile,
+              isLocal: isLocal,
+              plus: (i == show.length - 1 && extra > 0) ? extra : null,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _Thumb extends StatelessWidget {
+  const _Thumb({
+    required this.url,
+    required this.size,
+    required this.isLocal,
+    this.plus,
+  });
+
+  final String url;
+  final double size;
+  final bool isLocal;
+  final int? plus;
+
+  @override
+  Widget build(BuildContext context) {
+    final Widget image = isLocal
+        ? Image.asset(
+            url,
+            width: size,
+            height: size,
+            fit: BoxFit.cover,
+            errorBuilder: (_, __, ___) => _fallback(),
+          )
+        : Image.network(
+            url,
+            width: size,
+            height: size,
+            fit: BoxFit.cover,
+            gaplessPlayback: true,
+            errorBuilder: (_, __, ___) => _fallback(),
+          );
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(13),
+      child: Container(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(13),
+          border: Border.all(color: Colors.white.withOpacity(0.55), width: 1.5),
+        ),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            image,
+            if (plus != null)
+              Container(
+                color: Colors.black.withOpacity(0.5),
+                alignment: Alignment.center,
+                child: Text(
+                  '+$plus',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _fallback() => Container(
+        width: size,
+        height: size,
+        color: Colors.white.withOpacity(0.12),
+        child: const Icon(Icons.image_rounded, color: Colors.white54, size: 20),
+      );
+}
+
 /// Бейдж уровня подписки (PRO / PLUS) рядом с именем.
 class _TierBadge extends StatelessWidget {
   const _TierBadge({required this.label, required this.color});

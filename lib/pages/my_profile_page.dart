@@ -1,7 +1,10 @@
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:dating_app/models/album_layout.dart';
 import 'package:dating_app/models/subscription.dart';
 import 'package:dating_app/models/user_model.dart';
+import 'package:dating_app/widgets/album_grid.dart';
+import 'package:dating_app/widgets/album_grid_editor.dart';
 import 'package:dating_app/pages/music/album_picker_page.dart';
 import 'package:dating_app/pages/subscription/paywall_page.dart';
 import 'package:dating_app/pages/blocked_users_page.dart';
@@ -12,12 +15,15 @@ import 'package:dating_app/services/firestore_service.dart';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:dating_app/services/account_service.dart';
+import 'package:dating_app/services/dnd_service.dart';
 import 'package:dating_app/services/image_moderation_service.dart';
 import 'package:dating_app/services/moderation_service.dart';
 import 'package:dating_app/utils/gif_utils.dart';
+import 'package:dating_app/utils/media_limits.dart';
 import 'package:dating_app/services/image_picker_service.dart';
 import 'package:dating_app/widgets/image_rejected_dialog.dart';
 import 'package:dating_app/services/storage_service.dart';
+import 'package:dating_app/services/subscription_service.dart';
 import 'package:dating_app/services/username_service.dart';
 import 'package:dating_app/theme/app_colors.dart';
 import 'package:dating_app/theme/theme_controller.dart';
@@ -255,6 +261,12 @@ class _MyProfilePageState extends State<MyProfilePage> {
         _toast('Это не GIF. Выберите анимированный файл .gif', isError: true);
         return;
       }
+      if (picked == ImagePickerService.gifTooLargeSentinel) {
+        _toast(
+            'GIF слишком большой. Максимум ${MediaLimits.mb(MediaLimits.maxGifBytes)} МБ.',
+            isError: true);
+        return;
+      }
       // Строгая проверка длительности: парсим задержки кадров GIF.
       final Uint8List gifBytes =
           picked is File ? await picked.readAsBytes() : picked as Uint8List;
@@ -372,14 +384,20 @@ class _MyProfilePageState extends State<MyProfilePage> {
   /// Добавление анимированного GIF в фотоальбом — только для Pro-подписки.
   Future<void> _addGifToAlbum() async {
     if (currentUser == null) return;
-    // GIF в альбом — премиум-возможность (Pro), как и кастомизация профиля.
-    if (!await _ensureEntitled((e) => e.canCustomizeProfile)) return;
+    // GIF в альбом — премиум-возможность (Pro).
+    if (!await _ensureEntitled((e) => e.canUseGifs)) return;
     setState(() => _isAddingPhoto = true);
     try {
       final picked = await _imagePickerService.pickGif();
       if (picked == null) return;
       if (picked == ImagePickerService.notGifSentinel) {
         _toast('Это не GIF. Выберите анимированный файл .gif', isError: true);
+        return;
+      }
+      if (picked == ImagePickerService.gifTooLargeSentinel) {
+        _toast(
+            'GIF слишком большой. Максимум ${MediaLimits.mb(MediaLimits.maxGifBytes)} МБ.',
+            isError: true);
         return;
       }
       final Uint8List gifBytes =
@@ -1034,12 +1052,79 @@ class _MyProfilePageState extends State<MyProfilePage> {
         const SizedBox(height: 12),
         const PrivacySettingsSection(),
         const SizedBox(height: 12),
+        _buildDoNotDisturbCard(),
+        const SizedBox(height: 12),
         _buildBlockedCard(),
         const SizedBox(height: 12),
         _buildThemeToggleCard(),
         const SizedBox(height: 12),
         _buildDataAndAccountCard(),
       ],
+    );
+  }
+
+  Widget _buildDoNotDisturbCard() {
+    final scheme = Theme.of(context).colorScheme;
+    return ValueListenableBuilder<bool>(
+      valueListenable: DndService.instance.enabled,
+      builder: (context, on, _) {
+        return _CardContainer(
+          onTap: () => DndService.instance.toggle(),
+          child: Row(
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: (on ? AppColors.brand : scheme.onSurface)
+                      .withOpacity(on ? 0.12 : 0.06),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(
+                  on
+                      ? Icons.do_not_disturb_on_rounded
+                      : Icons.do_not_disturb_off_outlined,
+                  color: on
+                      ? AppColors.brand
+                      : scheme.onSurface.withOpacity(0.6),
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Не беспокоить',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: scheme.onSurface,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      on
+                          ? 'Уведомления скрыты'
+                          : 'Показывать уведомления',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: scheme.onSurface.withOpacity(0.6),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              Switch.adaptive(
+                value: on,
+                activeColor: AppColors.brand,
+                onChanged: (v) => DndService.instance.set(v),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -1127,62 +1212,331 @@ class _MyProfilePageState extends State<MyProfilePage> {
     );
   }
 
+  static const _ruMonths = [
+    'января', 'февраля', 'марта', 'апреля', 'мая', 'июня',
+    'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'
+  ];
+
+  String _formatDate(DateTime d) =>
+      '${d.day} ${_ruMonths[d.month - 1]} ${d.year}';
+
+  void _openPaywall(SubscriptionTier tier) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => PaywallPage(
+          highlight: tier == SubscriptionTier.pro
+              ? SubscriptionTier.pro
+              : (tier == SubscriptionTier.plus
+                  ? SubscriptionTier.pro
+                  : SubscriptionTier.plus),
+        ),
+      ),
+    );
+  }
+
   Widget _buildSubscriptionCard(UserModel user) {
     final scheme = Theme.of(context).colorScheme;
     final tier = user.activeTier;
     final isPaid = tier.isPaid;
-    final subtitle = isPaid
-        ? 'Подписка ${tier.label} активна'
-        : 'Откройте все возможности приложения';
+
+    if (!isPaid) {
+      return _CardContainer(
+        onTap: () => _openPaywall(tier),
+        child: Row(
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: scheme.primary.withOpacity(0.12),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Icon(Icons.workspace_premium_rounded,
+                  color: scheme.primary),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Spark Premium',
+                      style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: scheme.onSurface)),
+                  const SizedBox(height: 2),
+                  Text('Откройте все возможности приложения',
+                      style: TextStyle(
+                          fontSize: 13,
+                          color: scheme.onSurface.withOpacity(0.65))),
+                ],
+              ),
+            ),
+            Icon(Icons.arrow_forward_ios_rounded,
+                size: 14, color: scheme.onSurface.withOpacity(0.5)),
+          ],
+        ),
+      );
+    }
+
+    final until = user.subscriptionUntil;
+    final card = user.paymentCard;
     return _CardContainer(
-      onTap: () {
-        Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (_) => PaywallPage(
-              highlight: tier == SubscriptionTier.pro
-                  ? SubscriptionTier.pro
-                  : (tier == SubscriptionTier.plus
-                      ? SubscriptionTier.pro
-                      : SubscriptionTier.plus),
+      onTap: () => _openManageSubscription(user),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: scheme.primary.withOpacity(0.12),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(Icons.workspace_premium_rounded,
+                    color: scheme.primary),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Text('Spark ${tier.label}',
+                            style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                                color: scheme.onSurface)),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: AppColors.success.withOpacity(0.14),
+                            borderRadius: BorderRadius.circular(7),
+                          ),
+                          child: Text('Активна',
+                              style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: AppColors.success)),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      until != null
+                          ? 'Продлится ${_formatDate(until)}'
+                          : 'Подписка активна',
+                      style: TextStyle(
+                          fontSize: 13,
+                          color: scheme.onSurface.withOpacity(0.65)),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(Icons.arrow_forward_ios_rounded,
+                  size: 14, color: scheme.onSurface.withOpacity(0.5)),
+            ],
+          ),
+          if (card != null) ...[
+            const SizedBox(height: 12),
+            Divider(height: 1, color: scheme.onSurface.withOpacity(0.08)),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Icon(Icons.credit_card_rounded,
+                    size: 18, color: scheme.onSurface.withOpacity(0.55)),
+                const SizedBox(width: 10),
+                Text('${card.brand} ${card.masked}',
+                    style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w500,
+                        color: scheme.onSurface.withOpacity(0.8))),
+                const Spacer(),
+                if (card.expLabel != null)
+                  Text(card.expLabel!,
+                      style: TextStyle(
+                          fontSize: 12.5,
+                          color: scheme.onSurface.withOpacity(0.5))),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Future<void> _openManageSubscription(UserModel user) async {
+    final tier = user.activeTier;
+    final until = user.subscriptionUntil;
+    final card = user.paymentCard;
+    final scheme = Theme.of(context).colorScheme;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: scheme.surface,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetCtx) {
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: scheme.onSurface.withOpacity(0.15),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 18),
+                Row(
+                  children: [
+                    Icon(Icons.workspace_premium_rounded,
+                        color: scheme.primary, size: 26),
+                    const SizedBox(width: 10),
+                    Text('Управление подпиской',
+                        style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                            color: scheme.onSurface)),
+                  ],
+                ),
+                const SizedBox(height: 18),
+                _manageRow(
+                  scheme,
+                  icon: Icons.star_rounded,
+                  title: 'Тариф',
+                  value: 'Spark ${tier.label}',
+                ),
+                if (until != null)
+                  _manageRow(
+                    scheme,
+                    icon: Icons.event_available_rounded,
+                    title: 'Действует до',
+                    value: _formatDate(until),
+                  ),
+                _manageRow(
+                  scheme,
+                  icon: Icons.credit_card_rounded,
+                  title: 'Карта оплаты',
+                  value: card != null
+                      ? '${card.brand} ${card.masked}'
+                      : 'Не привязана',
+                ),
+                const SizedBox(height: 18),
+                SizedBox(
+                  width: double.infinity,
+                  child: ElevatedButton.icon(
+                    onPressed: () {
+                      Navigator.pop(sheetCtx);
+                      _openPaywall(tier);
+                    },
+                    icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+                    label: const Text('Изменить план'),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: () {
+                      Navigator.pop(sheetCtx);
+                      _confirmCancelSubscription();
+                    },
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: AppColors.error,
+                      side: BorderSide(
+                          color: AppColors.error.withOpacity(0.4)),
+                    ),
+                    icon: const Icon(Icons.cancel_outlined, size: 18),
+                    label: const Text('Отменить подписку'),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'После отмены доступ к платным функциям прекратится. '
+                  'Списаний больше не будет.',
+                  style: TextStyle(
+                    fontSize: 12,
+                    height: 1.4,
+                    color: scheme.onSurface.withOpacity(0.5),
+                  ),
+                ),
+              ],
             ),
           ),
         );
       },
+    );
+  }
+
+  Widget _manageRow(ColorScheme scheme,
+      {required IconData icon,
+      required String title,
+      required String value}) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
       child: Row(
         children: [
-          Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-              color: scheme.primary.withOpacity(0.12),
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: Icon(Icons.workspace_premium_rounded,
-                color: scheme.primary),
-          ),
+          Icon(icon, size: 20, color: scheme.onSurface.withOpacity(0.55)),
           const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(isPaid ? 'Spark ${tier.label}' : 'Spark Premium',
-                    style: TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                        color: scheme.onSurface)),
-                const SizedBox(height: 2),
-                Text(subtitle,
-                    style: TextStyle(
-                        fontSize: 13,
-                        color: scheme.onSurface.withOpacity(0.65))),
-              ],
-            ),
-          ),
-          Icon(Icons.arrow_forward_ios_rounded,
-              size: 14, color: scheme.onSurface.withOpacity(0.5)),
+          Text(title,
+              style: TextStyle(
+                  fontSize: 14, color: scheme.onSurface.withOpacity(0.6))),
+          const Spacer(),
+          Text(value,
+              style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: scheme.onSurface)),
         ],
       ),
     );
+  }
+
+  Future<void> _confirmCancelSubscription() async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Отменить подписку?'),
+        content: const Text(
+          'Платные функции станут недоступны. Вы вернётесь на бесплатный '
+          'тариф. Списаний больше не будет.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Оставить'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: TextButton.styleFrom(foregroundColor: AppColors.error),
+            child: const Text('Отменить подписку'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true) return;
+    try {
+      await SubscriptionService.instance.cancel();
+      if (!mounted) return;
+      _toast('Подписка отменена');
+    } catch (e) {
+      if (!mounted) return;
+      _toast('Не удалось отменить: $e', isError: true);
+    }
   }
 
   Widget _buildBlockedCard() {
@@ -1560,11 +1914,11 @@ class _MyProfilePageState extends State<MyProfilePage> {
 
   Widget _buildPhotosTab(UserModel user) {
     final scheme = Theme.of(context).colorScheme;
-    final photoAlbum = user.photoAlbum ?? [];
-    final maxPhotos = user.entitlements.maxAlbumPhotos;
-    // «+» показываем, пока не достигнут абсолютный максимум (Pro). Для free/plus
-    // нажатие на «+» сверх их лимита откроет экран подписки.
-    final canAdd = photoAlbum.length < Entitlements.pro.maxAlbumPhotos;
+    final album = user.photoAlbum ?? const <String>[];
+    final ent = user.entitlements;
+    final maxPhotos = ent.maxAlbumPhotos;
+    final tiles =
+        AlbumLayout.reconcile(album, user.albumLayout ?? const <AlbumTile>[]);
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 80),
@@ -1580,94 +1934,190 @@ class _MyProfilePageState extends State<MyProfilePage> {
                   color: scheme.onSurface),
             ),
             Text(
-              '${photoAlbum.length}/$maxPhotos',
+              '${album.length}/$maxPhotos',
               style: TextStyle(
-                  fontSize: 14,
-                  color: scheme.onSurface.withOpacity(0.65)),
+                  fontSize: 14, color: scheme.onSurface.withOpacity(0.65)),
             ),
           ],
         ),
         const SizedBox(height: 12),
-        GridView.builder(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 3,
-            crossAxisSpacing: 8,
-            mainAxisSpacing: 8,
-            childAspectRatio: 1,
+        _AlbumCustomizeCard(
+          unlocked: ent.canCustomizeAlbumGrid,
+          onTap: _openAlbumEditor,
+        ),
+        const SizedBox(height: 14),
+        if (tiles.isEmpty)
+          _emptyAlbumBox()
+        else
+          AlbumGridView(
+            tiles: tiles,
+            onLongPressIndex: (i) {
+              if (i >= 0 && i < tiles.length) _deletePhoto(tiles[i].url);
+            },
           ),
-          itemCount: photoAlbum.length + (canAdd ? 1 : 0),
-          itemBuilder: (context, index) {
-            if (index == photoAlbum.length && canAdd) {
-              return _buildAddPhotoButton();
-            }
-            return _buildPhotoItem(photoAlbum[index]);
-          },
+        const SizedBox(height: 14),
+        _addPhotoBar(),
+        const SizedBox(height: 8),
+        Text(
+          'Удерживайте фото, чтобы удалить. «Сетка-конструктор» позволяет '
+          'делать крупные плитки 2×2 и 3×3 и переставлять фото.',
+          style: TextStyle(
+              fontSize: 12,
+              height: 1.4,
+              color: scheme.onSurface.withOpacity(0.5)),
         ),
       ],
     );
   }
 
-  Widget _buildAddPhotoButton() {
+  Widget _emptyAlbumBox() {
     final scheme = Theme.of(context).colorScheme;
-    final muted = scheme.onSurface.withOpacity(0.5);
+    return Container(
+      height: 140,
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: Theme.of(context).dividerColor),
+      ),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(Icons.photo_library_outlined,
+              size: 30, color: scheme.onSurface.withOpacity(0.4)),
+          const SizedBox(height: 8),
+          Text('Альбом пуст',
+              style: TextStyle(
+                  fontSize: 14, color: scheme.onSurface.withOpacity(0.6))),
+        ],
+      ),
+    );
+  }
+
+  Widget _addPhotoBar() {
+    final scheme = Theme.of(context).colorScheme;
     return GestureDetector(
       onTap: _isAddingPhoto ? null : _addPhotoToAlbum,
       child: Container(
+        height: 52,
         decoration: BoxDecoration(
-          color: scheme.surfaceContainerHighest,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: Theme.of(context).dividerColor),
+          color: scheme.primary.withOpacity(0.10),
+          borderRadius: BorderRadius.circular(14),
         ),
+        alignment: Alignment.center,
         child: _isAddingPhoto
-            ? Center(
-                child: CircularProgressIndicator(color: scheme.primary))
-            : Column(
+            ? SizedBox(
+                width: 22,
+                height: 22,
+                child: CircularProgressIndicator(
+                    strokeWidth: 2.4, color: scheme.primary),
+              )
+            : Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Icon(Icons.add_photo_alternate_outlined,
-                      size: 28, color: muted),
-                  const SizedBox(height: 4),
-                  Text('Добавить',
+                      size: 20, color: scheme.primary),
+                  const SizedBox(width: 8),
+                  Text('Добавить фото',
                       style: TextStyle(
-                          fontSize: 12,
-                          color: scheme.onSurface.withOpacity(0.65))),
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                          color: scheme.primary)),
                 ],
               ),
       ),
     );
   }
 
-  Widget _buildPhotoItem(String photoUrl) {
-    return GestureDetector(
-      onLongPress: () => _deletePhoto(photoUrl),
-      onTap: () => _openPhotoViewer(photoUrl),
-      child: Container(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(12),
-          image: DecorationImage(
-            image: NetworkImage(photoUrl),
-            fit: BoxFit.cover,
-          ),
+  /// Открывает конструктор сетки альбома. Доступен с уровня Plus —
+  /// иначе показываем экран подписки.
+  Future<void> _openAlbumEditor() async {
+    final uid = currentUser?.uid;
+    if (uid == null) return;
+    if (!await _ensureEntitled((e) => e.canCustomizeAlbumGrid,
+        highlight: SubscriptionTier.plus)) {
+      return;
+    }
+    final me = await _firestoreService.getUserProfile(uid);
+    if (me == null || !mounted) return;
+    final initial = AlbumLayout.reconcile(
+        me.photoAlbum ?? const [], me.albumLayout ?? const []);
+    final initialUrls = initial.map((t) => t.url).toSet();
+    await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => AlbumGridEditorPage(
+          initialTiles: initial,
+          entitlements: me.entitlements,
+          onPickPhoto: _pickPhotoUrlFromGallery,
+          onPickGif: _pickGifUrl,
+          onSave: (tiles) async {
+            // Удаляем из хранилища фото, которых больше нет в раскладке.
+            final remaining = tiles.map((t) => t.url).toSet();
+            for (final url in initialUrls) {
+              if (!remaining.contains(url)) {
+                try {
+                  await _storageService.deleteUserPhoto(url);
+                } catch (_) {}
+              }
+            }
+            await _firestoreService.saveAlbum(uid, tiles);
+          },
         ),
       ),
     );
   }
 
-  void _openPhotoViewer(String url) {
-    showDialog(
-      context: context,
-      barrierColor: Colors.black.withOpacity(0.9),
-      builder: (_) => GestureDetector(
-        onTap: () => Navigator.pop(context),
-        child: Center(
-          child: InteractiveViewer(
-            child: Image.network(url, fit: BoxFit.contain),
-          ),
-        ),
-      ),
-    );
+  /// Выбор+модерация+загрузка обычного фото. Возвращает URL или null.
+  Future<String?> _pickPhotoUrlFromGallery() async {
+    if (currentUser == null) return null;
+    try {
+      final image = await _imagePickerService.pickAndCrop(
+        context: context,
+        source: ImageSource.gallery,
+        shape: CropShape.free,
+        allowShapeChange: true,
+        title: 'Фото в альбом',
+      );
+      if (image == null) return null;
+      if (!await _passesModeration(image)) return null;
+      return await _storageService.uploadUserPhoto(currentUser!.uid, image);
+    } catch (e) {
+      _toast('Ошибка: $e', isError: true);
+      return null;
+    }
+  }
+
+  /// Выбор+проверка+загрузка GIF. Возвращает URL или null.
+  Future<String?> _pickGifUrl() async {
+    if (currentUser == null) return null;
+    try {
+      final picked = await _imagePickerService.pickGif();
+      if (picked == null) return null;
+      if (picked == ImagePickerService.notGifSentinel) {
+        _toast('Это не GIF. Выберите анимированный файл .gif', isError: true);
+        return null;
+      }
+      if (picked == ImagePickerService.gifTooLargeSentinel) {
+        _toast(
+            'GIF слишком большой. Максимум ${MediaLimits.mb(MediaLimits.maxGifBytes)} МБ.',
+            isError: true);
+        return null;
+      }
+      final Uint8List gifBytes =
+          picked is File ? await picked.readAsBytes() : picked as Uint8List;
+      final seconds = GifUtils.durationSeconds(gifBytes);
+      if (seconds > 10.0) {
+        _toast(
+            'GIF длиннее 10 секунд (${seconds.toStringAsFixed(1)} с). Выберите короче.',
+            isError: true);
+        return null;
+      }
+      if (!await _passesModeration(picked)) return null;
+      return await _storageService.uploadUserPhoto(currentUser!.uid, picked);
+    } catch (e) {
+      _toast('Ошибка: $e', isError: true);
+      return null;
+    }
   }
 
   Widget _buildMusicTab(UserModel user) {
@@ -2108,6 +2558,96 @@ class _OnlineToggleChip extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// Карточка-кнопка «Сетка-конструктор» над фотоальбомом. Нажатие открывает
+/// конструктор (для Plus/Pro) либо экран подписки (для Базового).
+class _AlbumCustomizeCard extends StatelessWidget {
+  const _AlbumCustomizeCard({required this.unlocked, required this.onTap});
+
+  final bool unlocked;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            colors: [Color(0xFF7C6CFF), Color(0xFFB07BFF)],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+          borderRadius: BorderRadius.circular(16),
+          boxShadow: [
+            BoxShadow(
+              color: const Color(0xFF7C6CFF).withOpacity(0.32),
+              blurRadius: 16,
+              offset: const Offset(0, 8),
+            ),
+          ],
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(
+                color: Colors.white.withOpacity(0.2),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: const Icon(Icons.dashboard_customize_rounded,
+                  color: Colors.white, size: 22),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Text('Сетка-конструктор',
+                          style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700)),
+                      const SizedBox(width: 8),
+                      if (!unlocked)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: Colors.white.withOpacity(0.25),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: const Text('PLUS',
+                              style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.5)),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    unlocked
+                        ? 'Крупные плитки 2×2, 3×3 и перестановка фото'
+                        : 'Откройте крупные плитки 2×2, 3×3 и перестановку',
+                    style: TextStyle(
+                        color: Colors.white.withOpacity(0.85), fontSize: 12),
+                  ),
+                ],
+              ),
+            ),
+            const Icon(Icons.chevron_right_rounded, color: Colors.white),
+          ],
+        ),
+      ),
     );
   }
 }

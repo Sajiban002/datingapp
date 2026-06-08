@@ -8,11 +8,11 @@ import 'package:flutter/material.dart';
 import 'package:dating_app/services/firestore_service.dart';
 import 'package:dating_app/pages/verification_page.dart';
 
-/// Экран выбора тарифа (paywall).
+/// Премиальный онбординг подписки.
 ///
-/// Показывает Plus и Pro с ценами за месяц/год и списком возможностей.
-/// [highlight] — какой тариф подсветить (например, когда пользователь упёрся
-/// в ограничение конкретной функции).
+/// Три «страницы» — по одной на каждую версию (Базовый, Plus, Pro) — со своим
+/// настроением, градиентом и плюшками. Свайпается как карусель; открывается на
+/// странице [highlight], если задано (например, когда упёрлись в лимит функции).
 class PaywallPage extends StatefulWidget {
   const PaywallPage({super.key, this.highlight});
 
@@ -23,114 +23,186 @@ class PaywallPage extends StatefulWidget {
 }
 
 class _PaywallPageState extends State<PaywallPage> {
-  bool _yearly = true;
-  AppCurrency _currency = AppCurrency.kzt;
+  late final PageController _controller;
   final FirestoreService _firestoreService = FirestoreService();
 
-  /// Кому дарим подписку (null — покупаем себе).
+  bool _yearly = true;
+  AppCurrency _currency = AppCurrency.kzt;
   UserModel? _giftTo;
+
+  late final List<_TierVisual> _tiers = _buildTiers();
+  late int _index = _initialIndex();
+
+  int _initialIndex() {
+    final h = widget.highlight;
+    if (h == null) return 2; // по умолчанию показываем Pro
+    final i = _tiers.indexWhere((t) => t.tier == h);
+    return i < 0 ? 2 : i;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = PageController(initialPage: _index, viewportFraction: 0.88);
+    _controller.addListener(() {
+      final p = _controller.page?.round() ?? _index;
+      if (p != _index) setState(() => _index = p);
+    });
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final active = _tiers[_index];
     return Scaffold(
-      backgroundColor: scheme.surface,
-      appBar: AppBar(
-        backgroundColor: scheme.surface,
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.close_rounded),
-          onPressed: () => Navigator.pop(context),
-        ),
-        actions: [
-          _CurrencyPicker(
-            value: _currency,
-            onChanged: (c) => setState(() => _currency = c),
-          ),
-          const SizedBox(width: 8),
-        ],
-      ),
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
-          children: [
-            Center(
-              child: Container(
-                width: 64,
-                height: 64,
-                decoration: BoxDecoration(
-                  color: scheme.primary.withOpacity(0.10),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Icon(Icons.workspace_premium_rounded,
-                    color: scheme.primary, size: 34),
-              ),
-            ),
-            const SizedBox(height: 20),
-            Text(
-              'Откройте больше',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: scheme.onSurface,
-                fontSize: 26,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.5,
-              ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              'Подписка снимает ограничения и открывает оформление профиля.',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: scheme.onSurface.withOpacity(0.6),
-                fontSize: 15,
-                height: 1.4,
-              ),
-            ),
-            const SizedBox(height: 24),
-            _BillingToggle(
-              yearly: _yearly,
-              onChanged: (v) => setState(() => _yearly = v),
-            ),
-            const SizedBox(height: 16),
-            _GiftBanner(
-              recipient: _giftTo,
-              onPick: _pickFriend,
-              onClear: () => setState(() => _giftTo = null),
-            ),
-            const SizedBox(height: 16),
-            for (final plan in SubscriptionPlan.catalog) ...[
-              _PlanCard(
-                plan: plan,
-                yearly: _yearly,
-                currency: _currency,
-                gifting: _giftTo != null,
-                highlighted: widget.highlight == plan.tier ||
-                    (widget.highlight == null &&
-                        plan.tier == SubscriptionTier.pro),
-                onSelect: () => _select(plan),
-              ),
-              const SizedBox(height: 16),
+      body: AnimatedContainer(
+        duration: const Duration(milliseconds: 500),
+        curve: Curves.easeOut,
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [
+              active.bgTop,
+              const Color(0xFF0E0E14),
+              const Color(0xFF08080C),
             ],
-            const SizedBox(height: 8),
-            Text(
-              'Оплата спишется после подтверждения. Отменить можно в любой момент.',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: scheme.onSurface.withOpacity(0.45),
-                fontSize: 12,
-                height: 1.4,
+            stops: const [0.0, 0.55, 1.0],
+          ),
+        ),
+        child: SafeArea(
+          child: Column(
+            children: [
+              _topBar(),
+              const SizedBox(height: 6),
+              Expanded(
+                child: PageView.builder(
+                  controller: _controller,
+                  itemCount: _tiers.length,
+                  padEnds: true,
+                  itemBuilder: (context, i) {
+                    return AnimatedBuilder(
+                      animation: _controller,
+                      builder: (context, child) {
+                        double page = _index.toDouble();
+                        if (_controller.hasClients &&
+                            _controller.position.haveDimensions) {
+                          page = _controller.page ?? page;
+                        }
+                        final delta = (page - i);
+                        final scale =
+                            (1 - delta.abs() * 0.14).clamp(0.86, 1.0);
+                        final opacity =
+                            (1 - delta.abs() * 0.5).clamp(0.4, 1.0);
+                        return Center(
+                          child: Transform.scale(
+                            scale: scale,
+                            child: Opacity(opacity: opacity, child: child),
+                          ),
+                        );
+                      },
+                      child: _TierCard(
+                        visual: _tiers[i],
+                        yearly: _yearly,
+                        currency: _currency,
+                        gifting: _giftTo != null,
+                        onSelect: () => _onSelect(_tiers[i]),
+                      ),
+                    );
+                  },
+                ),
               ),
-            ),
-          ],
+              const SizedBox(height: 14),
+              _Dots(count: _tiers.length, index: _index),
+              const SizedBox(height: 10),
+              _giftRow(),
+              const SizedBox(height: 12),
+            ],
+          ),
         ),
       ),
     );
   }
 
-  Future<void> _select(SubscriptionPlan plan) async {
-    // Подписку можно оформить только после верификации личности.
+  Widget _topBar() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 6, 12, 0),
+      child: Row(
+        children: [
+          IconButton(
+            icon: const Icon(Icons.close_rounded, color: Colors.white),
+            onPressed: () => Navigator.pop(context),
+          ),
+          const Spacer(),
+          _GlassBillingToggle(
+            yearly: _yearly,
+            onChanged: (v) => setState(() => _yearly = v),
+          ),
+          const SizedBox(width: 8),
+          _GlassCurrencyPicker(
+            value: _currency,
+            onChanged: (c) => setState(() => _currency = c),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _giftRow() {
+    if (_giftTo != null) {
+      final u = _giftTo!;
+      return Center(
+        child: Container(
+          margin: const EdgeInsets.symmetric(horizontal: 24),
+          padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
+          decoration: BoxDecoration(
+            color: Colors.white.withOpacity(0.10),
+            borderRadius: BorderRadius.circular(30),
+            border: Border.all(color: Colors.white.withOpacity(0.18)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.card_giftcard_rounded,
+                  color: Colors.white, size: 18),
+              const SizedBox(width: 8),
+              Text(
+                'Подарок для ${u.name ?? 'друга'}',
+                style: const TextStyle(
+                    color: Colors.white, fontWeight: FontWeight.w600),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.close_rounded,
+                    color: Colors.white70, size: 18),
+                onPressed: () => setState(() => _giftTo = null),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    return TextButton.icon(
+      onPressed: _pickFriend,
+      icon: const Icon(Icons.card_giftcard_rounded,
+          color: Colors.white70, size: 18),
+      label: const Text('Подарить другу',
+          style: TextStyle(color: Colors.white70)),
+    );
+  }
+
+  // ── Действия ───────────────────────────────────────────────────────────────
+  Future<void> _onSelect(_TierVisual v) async {
+    if (v.tier == SubscriptionTier.free) {
+      Navigator.pop(context);
+      return;
+    }
+    final plan = SubscriptionPlan.catalog.firstWhere((p) => p.tier == v.tier);
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return;
     final me = await _firestoreService.getUserProfile(uid);
@@ -175,9 +247,7 @@ class _PaywallPageState extends State<PaywallPage> {
         ),
       ),
     );
-    if (ok == true && mounted) {
-      Navigator.pop(context, true);
-    }
+    if (ok == true && mounted) Navigator.pop(context, true);
   }
 
   Future<void> _pickFriend() async {
@@ -191,67 +261,406 @@ class _PaywallPageState extends State<PaywallPage> {
       ),
       builder: (_) => _FriendPickerSheet(myUid: myUid),
     );
-    if (friend != null && mounted) {
-      setState(() => _giftTo = friend);
-    }
+    if (friend != null && mounted) setState(() => _giftTo = friend);
+  }
+
+  List<_TierVisual> _buildTiers() {
+    final plus = SubscriptionPlan.catalog
+        .firstWhere((p) => p.tier == SubscriptionTier.plus);
+    final pro = SubscriptionPlan.catalog
+        .firstWhere((p) => p.tier == SubscriptionTier.pro);
+    return [
+      const _TierVisual(
+        tier: SubscriptionTier.free,
+        title: 'Базовый',
+        tagline: 'С чего начинается Spark',
+        monthly: 0,
+        yearly: 0,
+        perks: [
+          'Знакомства и переписки',
+          'До 5 друзей',
+          'До 12 фото в альбоме (обычная сетка)',
+          'Базовый профиль',
+        ],
+        emblem: Icons.local_fire_department_rounded,
+        accent: Color(0xFF4ECDC4),
+        bgTop: Color(0xFF14323A),
+        cardTop: Color(0xFF1C3A42),
+        cardBottom: Color(0xFF11252B),
+      ),
+      _TierVisual(
+        tier: SubscriptionTier.plus,
+        title: plus.title,
+        tagline: plus.tagline,
+        monthly: plus.monthlyPrice,
+        yearly: plus.yearlyPrice,
+        perks: plus.perks,
+        emblem: Icons.bolt_rounded,
+        accent: const Color(0xFF7C9CFF),
+        bgTop: const Color(0xFF2A2350),
+        cardTop: const Color(0xFF4B3FA8),
+        cardBottom: const Color(0xFF2A2A6E),
+      ),
+      _TierVisual(
+        tier: SubscriptionTier.pro,
+        title: pro.title,
+        tagline: pro.tagline,
+        monthly: pro.monthlyPrice,
+        yearly: pro.yearlyPrice,
+        perks: pro.perks,
+        emblem: Icons.workspace_premium_rounded,
+        accent: const Color(0xFFFFD27D),
+        bgTop: const Color(0xFF3A1E2A),
+        cardTop: const Color(0xFF7A3B5B),
+        cardBottom: const Color(0xFF3A1E2E),
+      ),
+    ];
   }
 }
 
-class _BillingToggle extends StatelessWidget {
-  const _BillingToggle({required this.yearly, required this.onChanged});
+/// Визуальное описание тарифа для онбординга.
+class _TierVisual {
+  const _TierVisual({
+    required this.tier,
+    required this.title,
+    required this.tagline,
+    required this.monthly,
+    required this.yearly,
+    required this.perks,
+    required this.emblem,
+    required this.accent,
+    required this.bgTop,
+    required this.cardTop,
+    required this.cardBottom,
+  });
+
+  final SubscriptionTier tier;
+  final String title;
+  final String tagline;
+  final int monthly;
+  final int yearly;
+  final List<String> perks;
+  final IconData emblem;
+  final Color accent;
+  final Color bgTop;
+  final Color cardTop;
+  final Color cardBottom;
+
+  bool get isFree => tier == SubscriptionTier.free;
+}
+
+/// Карточка одного тарифа на всю высоту страницы карусели.
+class _TierCard extends StatelessWidget {
+  const _TierCard({
+    required this.visual,
+    required this.yearly,
+    required this.currency,
+    required this.gifting,
+    required this.onSelect,
+  });
+
+  final _TierVisual visual;
+  final bool yearly;
+  final AppCurrency currency;
+  final bool gifting;
+  final VoidCallback onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final price = yearly ? visual.yearly : visual.monthly;
+    final period = yearly ? 'год' : 'мес';
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      child: Container(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [visual.cardTop, visual.cardBottom],
+          ),
+          borderRadius: BorderRadius.circular(30),
+          border: Border.all(color: Colors.white.withOpacity(0.12)),
+          boxShadow: [
+            BoxShadow(
+              color: visual.accent.withOpacity(0.22),
+              blurRadius: 40,
+              spreadRadius: -6,
+              offset: const Offset(0, 18),
+            ),
+          ],
+        ),
+        child: Stack(
+          children: [
+            // Мягкое свечение в углу — «необычность» без перегруза.
+            Positioned(
+              top: -40,
+              right: -30,
+              child: Container(
+                width: 160,
+                height: 160,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: RadialGradient(colors: [
+                    visual.accent.withOpacity(0.45),
+                    visual.accent.withOpacity(0.0),
+                  ]),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 28, 24, 22),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _emblem(),
+                  const SizedBox(height: 20),
+                  Row(
+                    children: [
+                      Text(
+                        visual.title,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 30,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.5,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      if (!visual.isFree)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 9, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: visual.accent.withOpacity(0.22),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Text(
+                            visual.tier == SubscriptionTier.pro
+                                ? 'Всё включено'
+                                : 'Популярно',
+                            style: TextStyle(
+                              color: visual.accent,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    visual.tagline,
+                    style: TextStyle(
+                      color: Colors.white.withOpacity(0.7),
+                      fontSize: 14,
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  _priceLine(price, period),
+                  const SizedBox(height: 18),
+                  Expanded(
+                    child: ListView(
+                      padding: EdgeInsets.zero,
+                      physics: const BouncingScrollPhysics(),
+                      children: [
+                        for (final perk in visual.perks) _perkRow(perk),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  _cta(context),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _emblem() {
+    return Container(
+      width: 58,
+      height: 58,
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(0.12),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: Colors.white.withOpacity(0.18)),
+      ),
+      child: Icon(visual.emblem, color: visual.accent, size: 30),
+    );
+  }
+
+  Widget _priceLine(int price, String period) {
+    if (visual.isFree) {
+      return Text(
+        'Бесплатно',
+        style: TextStyle(
+          color: Colors.white.withOpacity(0.92),
+          fontSize: 24,
+          fontWeight: FontWeight.w800,
+        ),
+      );
+    }
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.baseline,
+      textBaseline: TextBaseline.alphabetic,
+      children: [
+        Text(
+          currency.format(price),
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 30,
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.5,
+          ),
+        ),
+        const SizedBox(width: 6),
+        Text(
+          '/ $period',
+          style: TextStyle(
+            color: Colors.white.withOpacity(0.6),
+            fontSize: 15,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _perkRow(String perk) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 22,
+            height: 22,
+            decoration: BoxDecoration(
+              color: visual.accent.withOpacity(0.18),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(Icons.check_rounded, size: 14, color: visual.accent),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              perk,
+              style: TextStyle(
+                color: Colors.white.withOpacity(0.92),
+                fontSize: 14.5,
+                height: 1.3,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _cta(BuildContext context) {
+    final label = visual.isFree
+        ? 'Продолжить бесплатно'
+        : (gifting ? 'Подарить ${visual.title}' : 'Оформить ${visual.title}');
+    return SizedBox(
+      height: 54,
+      width: double.infinity,
+      child: visual.isFree
+          ? OutlinedButton(
+              onPressed: onSelect,
+              style: OutlinedButton.styleFrom(
+                foregroundColor: Colors.white,
+                side: BorderSide(color: Colors.white.withOpacity(0.35)),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16)),
+              ),
+              child: Text(label,
+                  style: const TextStyle(fontWeight: FontWeight.w700)),
+            )
+          : ElevatedButton(
+              onPressed: onSelect,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.white,
+                foregroundColor: visual.cardBottom,
+                elevation: 0,
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16)),
+              ),
+              child: Text(label,
+                  style: const TextStyle(
+                      fontWeight: FontWeight.w800, fontSize: 15)),
+            ),
+    );
+  }
+}
+
+/// Точки-индикатор страниц.
+class _Dots extends StatelessWidget {
+  const _Dots({required this.count, required this.index});
+  final int count;
+  final int index;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        for (var i = 0; i < count; i++)
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 250),
+            margin: const EdgeInsets.symmetric(horizontal: 4),
+            width: i == index ? 22 : 8,
+            height: 8,
+            decoration: BoxDecoration(
+              color: Colors.white.withOpacity(i == index ? 0.95 : 0.35),
+              borderRadius: BorderRadius.circular(4),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// Стеклянный переключатель месяц/год для тёмного фона.
+class _GlassBillingToggle extends StatelessWidget {
+  const _GlassBillingToggle({required this.yearly, required this.onChanged});
   final bool yearly;
   final ValueChanged<bool> onChanged;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     return Container(
-      padding: const EdgeInsets.all(4),
+      padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
-        color: scheme.onSurface.withOpacity(0.05),
-        borderRadius: BorderRadius.circular(14),
+        color: Colors.white.withOpacity(0.10),
+        borderRadius: BorderRadius.circular(12),
       ),
       child: Row(
         children: [
-          _seg(context, 'Месяц', !yearly, () => onChanged(false)),
-          _seg(context, 'Год · выгоднее', yearly, () => onChanged(true)),
+          _seg('Месяц', !yearly, () => onChanged(false)),
+          _seg('Год', yearly, () => onChanged(true)),
         ],
       ),
     );
   }
 
-  Widget _seg(
-      BuildContext context, String label, bool active, VoidCallback onTap) {
-    final scheme = Theme.of(context).colorScheme;
-    return Expanded(
-      child: GestureDetector(
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          decoration: BoxDecoration(
-            color: active ? scheme.surface : Colors.transparent,
-            borderRadius: BorderRadius.circular(11),
-            boxShadow: active
-                ? [
-                    BoxShadow(
-                      color: Colors.black.withOpacity(0.06),
-                      blurRadius: 8,
-                      offset: const Offset(0, 2),
-                    ),
-                  ]
-                : null,
-          ),
-          alignment: Alignment.center,
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
-              color: active
-                  ? scheme.onSurface
-                  : scheme.onSurface.withOpacity(0.5),
-            ),
+  Widget _seg(String label, bool active, VoidCallback onTap) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+        decoration: BoxDecoration(
+          color: active ? Colors.white : Colors.transparent,
+          borderRadius: BorderRadius.circular(9),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+            color: active ? const Color(0xFF15151B) : Colors.white70,
           ),
         ),
       ),
@@ -259,178 +668,26 @@ class _BillingToggle extends StatelessWidget {
   }
 }
 
-class _PlanCard extends StatelessWidget {
-  const _PlanCard({
-    required this.plan,
-    required this.yearly,
-    required this.currency,
-    required this.gifting,
-    required this.highlighted,
-    required this.onSelect,
-  });
-
-  final SubscriptionPlan plan;
-  final bool yearly;
-  final AppCurrency currency;
-  final bool gifting;
-  final bool highlighted;
-  final VoidCallback onSelect;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final priceRub = yearly ? plan.yearlyPrice : plan.monthlyPrice;
-    final period = yearly ? 'год' : 'мес';
-
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: scheme.surface,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: highlighted
-              ? scheme.primary
-              : scheme.onSurface.withOpacity(0.10),
-          width: highlighted ? 2 : 1,
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Text(
-                plan.title,
-                style: TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w800,
-                  color: scheme.onSurface,
-                ),
-              ),
-              const SizedBox(width: 8),
-              if (highlighted)
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: scheme.primary.withOpacity(0.12),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    'Популярно',
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                      color: scheme.primary,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Text(
-            plan.tagline,
-            style: TextStyle(
-              fontSize: 13,
-              color: scheme.onSurface.withOpacity(0.6),
-            ),
-          ),
-          const SizedBox(height: 14),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.baseline,
-            textBaseline: TextBaseline.alphabetic,
-            children: [
-              Text(
-                currency.format(priceRub),
-                style: TextStyle(
-                  fontSize: 28,
-                  fontWeight: FontWeight.w800,
-                  color: scheme.onSurface,
-                  letterSpacing: -0.5,
-                ),
-              ),
-              const SizedBox(width: 4),
-              Text(
-                '/ $period',
-                style: TextStyle(
-                  fontSize: 14,
-                  color: scheme.onSurface.withOpacity(0.5),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          for (final perk in plan.perks)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(Icons.check_circle_rounded,
-                      size: 18, color: scheme.primary),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      perk,
-                      style: TextStyle(
-                        fontSize: 14,
-                        height: 1.3,
-                        color: scheme.onSurface.withOpacity(0.85),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          const SizedBox(height: 12),
-          SizedBox(
-            height: 50,
-            width: double.infinity,
-            child: highlighted
-                ? ElevatedButton(
-                    onPressed: onSelect,
-                    child: Text(gifting
-                        ? 'Подарить ${plan.title}'
-                        : 'Выбрать ${plan.title}'),
-                  )
-                : OutlinedButton(
-                    onPressed: onSelect,
-                    child: Text(gifting
-                        ? 'Подарить ${plan.title}'
-                        : 'Выбрать ${plan.title}'),
-                  ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Переключатель валюты в правом верхнем углу (USD / KZT / RUB).
-class _CurrencyPicker extends StatelessWidget {
-  const _CurrencyPicker({required this.value, required this.onChanged});
+/// Стеклянный выбор валюты для тёмного фона.
+class _GlassCurrencyPicker extends StatelessWidget {
+  const _GlassCurrencyPicker({required this.value, required this.onChanged});
   final AppCurrency value;
   final ValueChanged<AppCurrency> onChanged;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
     return PopupMenuButton<AppCurrency>(
       initialValue: value,
       onSelected: onChanged,
-      shape:
-          RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       itemBuilder: (_) => [
         for (final c in [AppCurrency.usd, AppCurrency.kzt, AppCurrency.rub])
-          PopupMenuItem(
-            value: c,
-            child: Text('${c.code}  ${c.symbol}'),
-          ),
+          PopupMenuItem(value: c, child: Text('${c.code}  ${c.symbol}')),
       ],
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         decoration: BoxDecoration(
-          color: scheme.onSurface.withOpacity(0.06),
+          color: Colors.white.withOpacity(0.10),
           borderRadius: BorderRadius.circular(12),
         ),
         child: Row(
@@ -438,15 +695,15 @@ class _CurrencyPicker extends StatelessWidget {
           children: [
             Text(
               value.code,
-              style: TextStyle(
+              style: const TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w700,
-                color: scheme.onSurface,
+                color: Colors.white,
               ),
             ),
             const SizedBox(width: 4),
-            Icon(Icons.expand_more_rounded,
-                size: 18, color: scheme.onSurface.withOpacity(0.6)),
+            const Icon(Icons.expand_more_rounded,
+                size: 18, color: Colors.white70),
           ],
         ),
       ),
@@ -454,74 +711,7 @@ class _CurrencyPicker extends StatelessWidget {
   }
 }
 
-/// Баннер дарения: кнопка «Подарить другу» или карточка выбранного получателя.
-class _GiftBanner extends StatelessWidget {
-  const _GiftBanner({
-    required this.recipient,
-    required this.onPick,
-    required this.onClear,
-  });
-
-  final UserModel? recipient;
-  final VoidCallback onPick;
-  final VoidCallback onClear;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    if (recipient == null) {
-      return OutlinedButton.icon(
-        onPressed: onPick,
-        icon: const Icon(Icons.card_giftcard_rounded, size: 20),
-        style: OutlinedButton.styleFrom(
-          minimumSize: const Size.fromHeight(48),
-          foregroundColor: scheme.onSurface,
-          side: BorderSide(color: scheme.onSurface.withOpacity(0.15)),
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        ),
-        label: const Text('Подарить другу'),
-      );
-    }
-    final u = recipient!;
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: scheme.primary.withOpacity(0.08),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: scheme.primary.withOpacity(0.3)),
-      ),
-      child: Row(
-        children: [
-          Icon(Icons.card_giftcard_rounded, color: scheme.primary, size: 20),
-          const SizedBox(width: 10),
-          _GiftAvatar(url: u.avatarUrl, scheme: scheme, radius: 16),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Подарок для',
-                    style: TextStyle(
-                        fontSize: 11,
-                        color: scheme.onSurface.withOpacity(0.55))),
-                Text(u.name ?? 'Друг',
-                    style: const TextStyle(
-                        fontSize: 14, fontWeight: FontWeight.w600)),
-              ],
-            ),
-          ),
-          IconButton(
-            icon: const Icon(Icons.close_rounded, size: 18),
-            onPressed: onClear,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Аватар с защитой от битой ссылки (не показывает «сломанную картинку»).
+/// Аватар получателя подарка с защитой от битой ссылки.
 class _GiftAvatar extends StatelessWidget {
   const _GiftAvatar(
       {required this.url, required this.scheme, required this.radius});

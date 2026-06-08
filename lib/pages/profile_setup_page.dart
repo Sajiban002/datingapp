@@ -48,7 +48,10 @@ class _ProfileSetupPageState extends State<ProfileSetupPage>
 
   Gender? _selectedGender;
   final List<dynamic> _selectedPhotos = [];
-  dynamic _coverImage;
+  // Аватар — отдельное главное фото профиля (не часть фотоальбома).
+  // Шапка (обложка) при регистрации больше не запрашивается — это платная
+  // возможность, её можно добавить позже в профиле (Pro).
+  dynamic _avatarImage;
 
   @override
   void initState() {
@@ -87,8 +90,8 @@ class _ProfileSetupPageState extends State<ProfileSetupPage>
   }
 
   Future<void> _pickPhotos() async {
-    if (_selectedPhotos.length >= 6) {
-      _toast('Максимум 6 фотографий', isError: true);
+    if (_selectedPhotos.length >= 12) {
+      _toast('Максимум 12 фотографий', isError: true);
       return;
     }
     try {
@@ -108,19 +111,19 @@ class _ProfileSetupPageState extends State<ProfileSetupPage>
     }
   }
 
-  Future<void> _pickCoverImage() async {
+  Future<void> _pickAvatar() async {
     try {
       final image = await _imageService.pickAndCrop(
         context: context,
         source: ImageSource.gallery,
-        shape: CropShape.banner,
+        shape: CropShape.square,
         allowShapeChange: false,
-        title: 'Шапка профиля',
+        title: 'Аватар профиля',
       );
       if (image == null) return;
-      setState(() => _coverImage = image);
+      setState(() => _avatarImage = image);
     } catch (_) {
-      _toast('Не удалось выбрать обложку', isError: true);
+      _toast('Не удалось выбрать аватар', isError: true);
     }
   }
 
@@ -131,8 +134,8 @@ class _ProfileSetupPageState extends State<ProfileSetupPage>
       return;
     }
 
-    if (_selectedPhotos.isEmpty) {
-      _toast('Добавьте хотя бы одно фото', isError: true);
+    if (_avatarImage == null) {
+      _toast('Добавьте аватар профиля', isError: true);
       _goTo(1);
       return;
     }
@@ -152,9 +155,9 @@ class _ProfileSetupPageState extends State<ProfileSetupPage>
       final user = FirebaseAuth.instance.currentUser;
       if (user == null) throw Exception('Пользователь не авторизован');
 
-      // Модерация всех выбранных фото через Cloud Vision до загрузки.
+      // Модерация аватара и всех фото альбома через Cloud Vision до загрузки.
       _toast('Проверка фотографий…');
-      for (final photo in _selectedPhotos) {
+      for (final photo in <dynamic>[_avatarImage, ..._selectedPhotos]) {
         final res = await ImageModerationService.instance.check(photo);
         if (!res.allowed) {
           final mod = ModerationService();
@@ -179,27 +182,20 @@ class _ProfileSetupPageState extends State<ProfileSetupPage>
 
       _toast('Загрузка фотографий…');
 
+      // Аватар загружаем отдельно — это главное фото профиля.
+      final avatarUrl =
+          await _storageService.uploadUserPhoto(user.uid, _avatarImage);
+      if (avatarUrl == null) {
+        throw Exception('Не удалось загрузить аватар');
+      }
+
+      // Фотоальбом — по желанию (может быть пустым).
       final photoResults = await Future.wait(
         _selectedPhotos.map(
           (photo) => _storageService.uploadUserPhoto(user.uid, photo),
         ),
       );
       final photos = photoResults.whereType<String>().toList();
-      if (photos.isEmpty) throw Exception('Не удалось загрузить фото');
-
-      String? coverUrl;
-      if (_coverImage != null) {
-        final coverRes =
-            await ImageModerationService.instance.check(_coverImage);
-        if (!coverRes.allowed) {
-          setState(() => _isLoading = false);
-          if (!mounted) return;
-          await showImageRejectedDialog(context, reason: coverRes.reason);
-          return;
-        }
-        coverUrl =
-            await _storageService.uploadCoverImage(user.uid, _coverImage);
-      }
 
       // Геолокация для подбора по стране (best-effort, без блокировки регистрации).
       LocationData? geo;
@@ -212,8 +208,7 @@ class _ProfileSetupPageState extends State<ProfileSetupPage>
         'age': age,
         'gender': _selectedGender?.toString().split('.').last ?? 'other',
         'about': about.isNotEmpty ? about : null,
-        'avatarUrl': photos.first,
-        'coverImageUrl': coverUrl,
+        'avatarUrl': avatarUrl,
         'photoAlbum': photos,
         if (geo != null) 'country': geo.country,
         if (geo != null) 'city': geo.city,
@@ -413,15 +408,17 @@ class _ProfileSetupPageState extends State<ProfileSetupPage>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _buildStepHeader(2, 'Фотографии', 'До 6 снимков + обложка'),
+          _buildStepHeader(2, 'Фото профиля', 'Аватар и, по желанию, фотоальбом'),
           const SizedBox(height: 28),
-          _label('Обложка'),
-          _coverPicker(),
-          const SizedBox(height: 24),
+          _label('Аватар'),
+          const SizedBox(height: 4),
+          Center(child: _avatarPicker()),
+          const SizedBox(height: 28),
           Row(
             children: [
-              Expanded(child: _label('Фото (${_selectedPhotos.length}/6)')),
-              if (_selectedPhotos.length < 6)
+              Expanded(
+                  child: _label('Фотоальбом (${_selectedPhotos.length}/12)')),
+              if (_selectedPhotos.length < 12)
                 TextButton.icon(
                   onPressed: _pickPhotos,
                   icon: const Icon(Icons.add, size: 18),
@@ -434,6 +431,16 @@ class _ProfileSetupPageState extends State<ProfileSetupPage>
             _emptyPhotoBox()
           else
             _photoGrid(),
+          const SizedBox(height: 14),
+          Text(
+            'Аватар — главное фото профиля, его видят на карточке. Фотоальбом '
+            'можно дополнить и оформить в виде сетки позже, в своём профиле.',
+            style: TextStyle(
+              fontSize: 12.5,
+              height: 1.4,
+              color: Theme.of(context).colorScheme.onSurface.withOpacity(0.5),
+            ),
+          ),
         ],
       ),
     );
@@ -593,49 +600,55 @@ class _ProfileSetupPageState extends State<ProfileSetupPage>
     );
   }
 
-  Widget _coverPicker() {
+  Widget _avatarPicker() {
+    const double size = 120;
+    final scheme = Theme.of(context).colorScheme;
     return GestureDetector(
-      onTap: _pickCoverImage,
-      child: Container(
-        height: 160,
-        decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surface,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: Theme.of(context).dividerColor),
-          image: _coverImage != null
-              ? DecorationImage(
-                  image: kIsWeb
-                      ? MemoryImage(_coverImage as Uint8List)
-                      : FileImage(_coverImage as File) as ImageProvider,
-                  fit: BoxFit.cover,
-                )
-              : null,
-        ),
-        alignment: Alignment.center,
-        child: _coverImage == null
-            ? Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(Icons.image_outlined,
-                      size: 28,
-                      color: Theme.of(context)
-                          .colorScheme
-                          .onSurface
-                          .withOpacity(0.5)),
-                  const SizedBox(height: 6),
-                  Text(
-                    'Добавить обложку',
-                    style: TextStyle(
-                      color: Theme.of(context)
-                          .colorScheme
-                          .onSurface
-                          .withOpacity(0.7),
-                      fontSize: 14,
-                    ),
-                  ),
-                ],
-              )
-            : null,
+      onTap: _pickAvatar,
+      child: Stack(
+        children: [
+          Container(
+            width: size,
+            height: size,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: scheme.surface,
+              border: Border.all(
+                color: _avatarImage != null
+                    ? scheme.primary
+                    : Theme.of(context).dividerColor,
+                width: 2,
+              ),
+              image: _avatarImage != null
+                  ? DecorationImage(
+                      image: kIsWeb
+                          ? MemoryImage(_avatarImage as Uint8List)
+                          : FileImage(_avatarImage as File) as ImageProvider,
+                      fit: BoxFit.cover,
+                    )
+                  : null,
+            ),
+            alignment: Alignment.center,
+            child: _avatarImage == null
+                ? Icon(Icons.person_rounded,
+                    size: 46, color: scheme.onSurface.withOpacity(0.4))
+                : null,
+          ),
+          Positioned(
+            right: 2,
+            bottom: 2,
+            child: Container(
+              padding: const EdgeInsets.all(7),
+              decoration: BoxDecoration(
+                color: scheme.primary,
+                shape: BoxShape.circle,
+                border: Border.all(color: scheme.surface, width: 2),
+              ),
+              child: const Icon(Icons.camera_alt_rounded,
+                  size: 16, color: Colors.white),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -696,27 +709,6 @@ class _ProfileSetupPageState extends State<ProfileSetupPage>
                 ),
               ),
             ),
-            if (i == 0)
-              Positioned(
-                bottom: 4,
-                left: 4,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 8, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: Colors.black54,
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: const Text(
-                    'Аватар',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 10,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ),
           ],
         );
       },

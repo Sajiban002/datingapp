@@ -11,7 +11,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
-const _kPrimary = Color(0xFFFF5A5F);
+// Единый бренд-коралл (как в AppColors.brand) — без розового разнобоя.
+const _kPrimary = Color(0xFFF54E5E);
 
 class SignupPage extends StatefulWidget {
   const SignupPage({super.key});
@@ -21,7 +22,8 @@ class SignupPage extends StatefulWidget {
 }
 
 class _SignupPageState extends State<SignupPage> {
-  final _nameController = TextEditingController();
+  // Имя на регистрации больше не спрашиваем — это часть профиля, его
+  // вводят на экране настройки профиля. Здесь только доступ к аккаунту.
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
@@ -36,7 +38,6 @@ class _SignupPageState extends State<SignupPage> {
 
   @override
   void dispose() {
-    _nameController.dispose();
     _emailController.dispose();
     _passwordController.dispose();
     _confirmPasswordController.dispose();
@@ -142,7 +143,6 @@ class _SignupPageState extends State<SignupPage> {
             .collection('users')
             .doc(userCredential.user!.uid)
             .set({
-          'name': _nameController.text.trim(),
           'email': _emailController.text.trim(),
           'createdAt': FieldValue.serverTimestamp(),
           'isEmailVerified': true,
@@ -259,17 +259,6 @@ class _SignupPageState extends State<SignupPage> {
                     ),
                   ),
                   const SizedBox(height: 28),
-                  TextFormField(
-                    controller: _nameController,
-                    enabled: !_codeSent,
-                    decoration: _dec('Имя', Icons.person_outline_rounded),
-                    validator: (v) {
-                      if (v == null || v.isEmpty) return 'Введите имя';
-                      if (v.length < 2) return 'Минимум 2 символа';
-                      return null;
-                    },
-                  ),
-                  const SizedBox(height: 14),
                   TextFormField(
                     controller: _emailController,
                     keyboardType: TextInputType.emailAddress,

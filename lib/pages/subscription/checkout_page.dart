@@ -40,6 +40,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
 
   bool _agreed = false;
   bool _processing = false;
+  String _brand = '';
 
   int get _price =>
       widget.yearly ? widget.plan.yearlyPrice : widget.plan.monthlyPrice;
@@ -102,9 +103,32 @@ class _CheckoutPageState extends State<CheckoutPage> {
                     LengthLimitingTextInputFormatter(16),
                     _CardNumberFormatter(),
                   ],
-                  decoration: const InputDecoration(
+                  onChanged: (v) {
+                    final b = PaymentCard.brandFromNumber(v);
+                    final shown = b == 'Карта' ? '' : b;
+                    if (shown != _brand) setState(() => _brand = shown);
+                  },
+                  decoration: InputDecoration(
                     hintText: '0000 0000 0000 0000',
-                    prefixIcon: Icon(Icons.credit_card_rounded, size: 20),
+                    prefixIcon:
+                        const Icon(Icons.credit_card_rounded, size: 20),
+                    suffixIcon: _brand.isEmpty
+                        ? null
+                        : Padding(
+                            padding: const EdgeInsets.only(right: 12),
+                            child: Align(
+                              alignment: Alignment.centerRight,
+                              widthFactor: 1,
+                              child: Text(
+                                _brand,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: scheme.primary,
+                                ),
+                              ),
+                            ),
+                          ),
                   ),
                   validator: _validateNumber,
                 ),
@@ -265,6 +289,10 @@ class _CheckoutPageState extends State<CheckoutPage> {
         months: _months,
         uid: recipient?.uid, // null → активируем себе
       );
+
+      // Сохраняем маскированную карту покупателя (для показа в настройках).
+      // Полный номер/CVC не хранится — только бренд, последние 4 и срок.
+      await SubscriptionService.instance.saveCard(_buildMaskedCard());
       // Уведомляем друга о подарке.
       if (recipient != null) {
         try {
@@ -289,6 +317,27 @@ class _CheckoutPageState extends State<CheckoutPage> {
         SnackBar(content: Text('Не удалось оформить подписку: $e')),
       );
     }
+  }
+
+  PaymentCard _buildMaskedCard() {
+    final digits = _numberController.text.replaceAll(' ', '');
+    final last4 =
+        digits.length >= 4 ? digits.substring(digits.length - 4) : digits;
+    final brand = PaymentCard.brandFromNumber(digits);
+    int? em;
+    int? ey;
+    final exp = _expiryController.text.split('/');
+    if (exp.length == 2) {
+      em = int.tryParse(exp[0]);
+      final yy = int.tryParse(exp[1]);
+      if (yy != null) ey = 2000 + yy;
+    }
+    return PaymentCard(
+      brand: brand,
+      last4: last4,
+      expMonth: em,
+      expYear: ey,
+    );
   }
 
   Future<void> _showSuccess() {

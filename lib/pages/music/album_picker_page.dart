@@ -58,7 +58,10 @@ class _AlbumPickerPageState extends State<AlbumPickerPage> {
   bool _isAdded(FavoriteAlbum a) =>
       widget.alreadyAdded.any((x) => x.key == a.key);
 
-  void _pick(FavoriteAlbum a) {
+  bool _picking = false;
+
+  Future<void> _pick(FavoriteAlbum a) async {
+    if (_picking) return;
     if (_isAdded(a)) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
         content: Text('Этот альбом уже в твоём списке'),
@@ -67,7 +70,14 @@ class _AlbumPickerPageState extends State<AlbumPickerPage> {
       ));
       return;
     }
-    Navigator.pop(context, a);
+    // Догружаем жанры альбома, чтобы алгоритм мог подбирать и по жанру.
+    setState(() => _picking = true);
+    FavoriteAlbum enriched = a;
+    try {
+      enriched = await LastfmService.enrichWithGenres(a);
+    } catch (_) {}
+    if (!mounted) return;
+    Navigator.pop(context, enriched);
   }
 
   @override
@@ -82,10 +92,23 @@ class _AlbumPickerPageState extends State<AlbumPickerPage> {
           child: Divider(height: 1, color: dividerColor),
         ),
       ),
-      body: Column(
+      body: Stack(
         children: [
-          _buildSearchField(),
-          Expanded(child: _buildResults()),
+          Column(
+            children: [
+              _buildSearchField(),
+              Expanded(child: _buildResults()),
+            ],
+          ),
+          if (_picking)
+            Positioned.fill(
+              child: ColoredBox(
+                color: Colors.black.withOpacity(0.25),
+                child: const Center(
+                  child: CircularProgressIndicator(color: AppColors.brand),
+                ),
+              ),
+            ),
         ],
       ),
     );

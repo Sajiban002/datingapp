@@ -33,8 +33,8 @@ class _OnboardingIntroPageState extends State<OnboardingIntroPage> {
       subtitle:
           'Реальные люди, живые знакомства и встречи, которые меняют всё. Свайпай — и зажигай.',
       icon: Icons.favorite_rounded,
-      primary: Color(0xFFFF5A5F),
-      secondary: Color(0xFFFF8FA3),
+      primary: Color(0xFFF54E5E),
+      secondary: Color(0xFFFF8A75),
       accent: Color(0xFFFFD166),
     ),
     _IntroSlide(
@@ -42,8 +42,8 @@ class _OnboardingIntroPageState extends State<OnboardingIntroPage> {
       subtitle:
           'Чаты, голосовые и видеозвонки прямо в приложении. Без переходов, без лишних шагов.',
       icon: Icons.chat_bubble_rounded,
-      primary: Color(0xFFFF5A5F),
-      secondary: Color(0xFFFFB199),
+      primary: Color(0xFFF54E5E),
+      secondary: Color(0xFFFF9E7D),
       accent: Color(0xFF6C8CFF),
     ),
     _IntroSlide(
@@ -51,8 +51,8 @@ class _OnboardingIntroPageState extends State<OnboardingIntroPage> {
       subtitle:
           'Верификация по фото и документу, модерация и приватность. Знакомься спокойно.',
       icon: Icons.verified_user_rounded,
-      primary: Color(0xFFFF5A5F),
-      secondary: Color(0xFFFF7AA2),
+      primary: Color(0xFFF54E5E),
+      secondary: Color(0xFFFF7E6E),
       accent: Color(0xFF2EE6A1),
     ),
   ];
