@@ -60,14 +60,18 @@ class PresenceService with WidgetsBindingObserver {
     }
   }
 
+  // ВАЖНО: используем update(), а не set(merge) — иначе heartbeat
+  // воскрешал бы удалённый документ (например, у админов, чей users/{uid}
+  // намеренно стирается при входе в админ-панель). Если документа нет,
+  // update просто упадёт и будет тихо проигнорирован.
   Future<void> _setOnline() async {
     final uid = _uid;
     if (uid == null) return;
     try {
-      await _db.collection('users').doc(uid).set({
+      await _db.collection('users').doc(uid).update({
         'isOnline': true,
         'lastActive': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
+      });
     } catch (e) {
       AppLogger.w(_tag, 'setOnline failed: $e');
     }
@@ -77,10 +81,10 @@ class PresenceService with WidgetsBindingObserver {
     final uid = _uid;
     if (uid == null) return;
     try {
-      await _db.collection('users').doc(uid).set({
+      await _db.collection('users').doc(uid).update({
         'isOnline': false,
         'lastActive': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
+      });
     } catch (e) {
       AppLogger.w(_tag, 'setOffline failed: $e');
     }

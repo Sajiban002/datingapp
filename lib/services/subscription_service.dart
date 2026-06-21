@@ -87,6 +87,8 @@ class SubscriptionService {
         {
           'subscriptionTier': tier.raw,
           'subscriptionUntil': Timestamp.fromDate(newUntil),
+          // Новая/продлённая подписка снова продлевается автоматически.
+          'subscriptionCancelled': false,
           'subscriptionUpdatedAt': FieldValue.serverTimestamp(),
         },
         SetOptions(merge: true),
@@ -98,15 +100,40 @@ class SubscriptionService {
     return until;
   }
 
-  /// Отмена/возврат на бесплатный уровень.
+  /// Отмена подписки.
+  ///
+  /// Важно: отмена НЕ забирает доступ сразу. Списания прекращаются
+  /// (автопродление выключается), но платный уровень действует до конца
+  /// уже оплаченного периода — до `subscriptionUntil`. По истечении срока
+  /// геттер [UserModel.activeTier] сам вернёт `free`.
+  ///
+  /// Если оплаченный период уже истёк (или срока нет) — сразу на бесплатный.
   Future<void> cancel({String? uid}) async {
     final userId = uid ?? _auth.currentUser?.uid;
     if (userId == null) return;
-    await _db.collection(_users).doc(userId).set({
-      'subscriptionTier': SubscriptionTier.free.raw,
-      'subscriptionUntil': null,
-      'subscriptionUpdatedAt': FieldValue.serverTimestamp(),
-    }, SetOptions(merge: true));
+    final ref = _db.collection(_users).doc(userId);
+
+    final snap = await ref.get();
+    final until = (snap.data()?['subscriptionUntil'] as Timestamp?)?.toDate();
+    final stillActive = until != null && until.isAfter(DateTime.now());
+
+    if (stillActive) {
+      // Оставляем уровень и срок, лишь выключаем автопродление.
+      await ref.set({
+        'subscriptionCancelled': true,
+        'subscriptionUpdatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      AppLogger.i(_tag, 'cancel: $userId keeps access until $until');
+    } else {
+      // Нечего сохранять — переводим на бесплатный уровень.
+      await ref.set({
+        'subscriptionTier': SubscriptionTier.free.raw,
+        'subscriptionUntil': null,
+        'subscriptionCancelled': false,
+        'subscriptionUpdatedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      AppLogger.i(_tag, 'cancel: $userId downgraded to free');
+    }
   }
 
   /// Сохраняет маскированную карту покупателя для показа в настройках.

@@ -97,8 +97,7 @@ class _AdminReportsPanelState extends State<AdminReportsPanel> {
       stream: _reportsStream,
       builder: (context, snap) {
         if (snap.hasError) {
-          
-          print('[AdminReportsPanel] stream error: ${snap.error}');
+          debugPrint('[AdminReportsPanel] stream error: ${snap.error}');
           return Center(
             child: Padding(
               padding: const EdgeInsets.all(24),

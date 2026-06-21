@@ -11,6 +11,7 @@ import 'package:dating_app/services/moderation_service.dart';
 import 'package:dating_app/theme/app_colors.dart';
 import 'package:dating_app/widgets/gender_icon.dart';
 import 'package:dating_app/widgets/online_dot.dart';
+import 'package:dating_app/widgets/profile_card_tab.dart';
 import 'package:dating_app/widgets/report_user_sheet.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -323,8 +324,10 @@ class _UserInfoPageState extends State<UserInfoPage> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    // Вкладка «Карточка» видна только владельцу профиля.
+    final isSelf = _state == FriendshipState.self;
     return DefaultTabController(
-      length: 3,
+      length: isSelf ? 4 : 3,
       child: Scaffold(
         backgroundColor: scheme.surface,
         body: Column(
@@ -355,12 +358,13 @@ class _UserInfoPageState extends State<UserInfoPage> {
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
                 child: _buildActionRow(scheme),
               ),
-            const _ProfileTabBar(),
+            _ProfileTabBar(showCard: isSelf),
             Expanded(
               child: TabBarView(
                 children: [
                   _AboutTab(user: _user),
                   _PhotoAlbumTab(user: _user),
+                  if (isSelf) ProfileCardTab(user: _user),
                   _MusicTab(user: _user),
                 ],
               ),
@@ -625,7 +629,10 @@ class _RoundIcon extends StatelessWidget {
 }
 
 class _ProfileTabBar extends StatelessWidget implements PreferredSizeWidget {
-  const _ProfileTabBar();
+  const _ProfileTabBar({this.showCard = true});
+
+  /// Показывать ли вкладку «Карточка» (только в своём профиле).
+  final bool showCard;
 
   @override
   Size get preferredSize => const Size.fromHeight(48);
@@ -641,11 +648,12 @@ class _ProfileTabBar extends StatelessWidget implements PreferredSizeWidget {
         labelColor: scheme.onSurface,
         unselectedLabelColor: scheme.onSurface.withOpacity(0.5),
         labelStyle:
-            const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
-        tabs: const [
-          Tab(text: 'О себе'),
-          Tab(text: 'Фотоальбом'),
-          Tab(text: 'Музыка'),
+            const TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5),
+        tabs: [
+          const Tab(text: 'О себе'),
+          const Tab(text: 'Фото'),
+          if (showCard) const Tab(text: 'Карточка'),
+          const Tab(text: 'Музыка'),
         ],
       ),
     );

@@ -3,10 +3,12 @@ import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dating_app/models/chat_model.dart';
+import 'package:dating_app/models/friend_request_model.dart';
 import 'package:dating_app/models/like_request_model.dart';
 import 'package:dating_app/pages/chat_page.dart';
 import 'package:dating_app/pages/friends_search_page.dart';
 import 'package:dating_app/services/firestore_service.dart';
+import 'package:dating_app/services/friends_service.dart';
 import 'package:dating_app/services/moderation_service.dart';
 import 'package:dating_app/services/mute_service.dart';
 import 'package:dating_app/theme/app_colors.dart';
@@ -25,9 +27,15 @@ class ChatListPage extends StatefulWidget {
 class _ChatListPageState extends State<ChatListPage> {
   final FirestoreService _firestoreService = FirestoreService();
   final ModerationService _moderationService = ModerationService();
+  final FriendsService _friendsService = FriendsService();
   final String? currentUserId = FirebaseAuth.instance.currentUser?.uid;
 
   final MuteService _muteService = MuteService();
+
+  // Базовые потоки для бейджей-счётчиков на вкладках.
+  Stream<List<LikeRequestModel>>? _likeBadgeStream;
+  Stream<List<FriendRequest>>? _friendReqBadgeStream;
+  Stream<List<ChatModel>>? _chatBadgeStream;
 
   Set<String> _hiddenUids = const {};
   Set<String> _favChatIds = const {};
@@ -46,6 +54,9 @@ class _ChatListPageState extends State<ChatListPage> {
     timeago.setLocaleMessages('ru', timeago.RuMessages());
     final uid = currentUserId;
     if (uid != null) {
+      _likeBadgeStream = _firestoreService.getIncomingLikeRequestsStream(uid);
+      _friendReqBadgeStream = _friendsService.watchIncoming(uid);
+      _chatBadgeStream = _firestoreService.getChatsStream(uid);
       _hiddenSub = _moderationService.watchHiddenUids(uid).listen((set) {
         if (!mounted) return;
         setState(() => _hiddenUids = set);
@@ -244,7 +255,7 @@ class _ChatListPageState extends State<ChatListPage> {
     final scheme = Theme.of(context).colorScheme;
     final dividerColor = Theme.of(context).dividerColor;
     return DefaultTabController(
-      length: 2,
+      length: 3,
       child: Scaffold(
         backgroundColor: scheme.surface,
         appBar: AppBar(
@@ -289,11 +300,30 @@ class _ChatListPageState extends State<ChatListPage> {
                 labelColor: AppColors.brand,
                 unselectedLabelColor: scheme.onSurface.withOpacity(0.5),
                 indicatorColor: AppColors.brand,
+                labelPadding: const EdgeInsets.symmetric(horizontal: 6),
                 labelStyle:
-                    GoogleFonts.inter(fontWeight: FontWeight.w600),
-                tabs: const [
-                  Tab(text: 'ЗАПРОСЫ'),
-                  Tab(text: 'ЧАТЫ'),
+                    GoogleFonts.inter(fontWeight: FontWeight.w600, fontSize: 13),
+                tabs: [
+                  _tabWithBadge(
+                    'ЗАПРОСЫ',
+                    _countBadge<List<LikeRequestModel>>(
+                      _likeBadgeStream,
+                      (l) =>
+                          l.where((r) => !_hiddenUids.contains(r.senderId)).length,
+                    ),
+                  ),
+                  _tabWithBadge(
+                    'ЧАТЫ',
+                    _countBadge<List<ChatModel>>(_chatBadgeStream, _unreadTotal),
+                  ),
+                  _tabWithBadge(
+                    'В ДРУЗЬЯ',
+                    _countBadge<List<FriendRequest>>(
+                      _friendReqBadgeStream,
+                      (l) =>
+                          l.where((r) => !_hiddenUids.contains(r.fromUid)).length,
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -303,6 +333,7 @@ class _ChatListPageState extends State<ChatListPage> {
           children: [
             _buildRequestsList(),
             _buildChatsList(),
+            _buildFriendRequestsList(),
           ],
         ),
       ),
@@ -778,6 +809,286 @@ class _ChatListPageState extends State<ChatListPage> {
         ),
       ),
     );
+  }
+
+  /// Вкладка с заголовком и маленьким бейджем-счётчиком справа.
+  Widget _tabWithBadge(String text, Widget badge) {
+    return Tab(
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Flexible(
+            child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
+          badge,
+        ],
+      ),
+    );
+  }
+
+  /// Бейдж с числом «новых» элементов потока. Прячется, когда их нет.
+  Widget _countBadge<T>(Stream<T>? stream, int Function(T data) counter) {
+    if (stream == null) return const SizedBox.shrink();
+    return StreamBuilder<T>(
+      stream: stream,
+      builder: (context, snap) {
+        final count = snap.hasData ? counter(snap.data as T) : 0;
+        if (count <= 0) return const SizedBox.shrink();
+        return Container(
+          margin: const EdgeInsets.only(left: 6),
+          constraints: const BoxConstraints(minWidth: 18),
+          height: 18,
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 5),
+          decoration: BoxDecoration(
+            color: AppColors.brand,
+            borderRadius: BorderRadius.circular(9),
+          ),
+          child: Text(
+            count > 99 ? '99+' : '$count',
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 10,
+              fontWeight: FontWeight.w800,
+              height: 1.0,
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  /// Сумма непрочитанных сообщений по видимым чатам.
+  int _unreadTotal(List<ChatModel> chats) {
+    final me = currentUserId;
+    if (me == null) return 0;
+    var total = 0;
+    for (final c in chats) {
+      if (_hiddenUids.contains(c.getOtherUserId(me))) continue;
+      if (_hiddenChatIds.contains(c.id)) continue;
+      total += c.getUnreadCount(me);
+    }
+    return total;
+  }
+
+  Widget _buildFriendRequestsList() {
+    if (currentUserId == null) {
+      return const Center(child: Text('Ошибка: пользователь не найден.'));
+    }
+    final scheme = Theme.of(context).colorScheme;
+    final secondary = scheme.onSurface.withOpacity(0.65);
+    final muted = scheme.onSurface.withOpacity(0.45);
+    return StreamBuilder<List<FriendRequest>>(
+      key: ValueKey('friend-reqs-$_retryNonce'),
+      stream: _friendsService.watchIncoming(currentUserId!),
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Center(
+            child: CircularProgressIndicator(color: AppColors.brand),
+          );
+        }
+        if (snapshot.hasError) {
+          return _buildErrorView(
+            secondary: secondary,
+            muted: muted,
+            error: snapshot.error,
+          );
+        }
+        final requests = (snapshot.data ?? const <FriendRequest>[])
+            .where((r) => !_hiddenUids.contains(r.fromUid))
+            .toList();
+        if (requests.isEmpty) {
+          return Center(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(Icons.group_add_outlined, size: 80, color: muted),
+                const SizedBox(height: 16),
+                Text(
+                  'Нет запросов в друзья',
+                  style: GoogleFonts.inter(fontSize: 18, color: secondary),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Когда кто-то захочет добавить вас в друзья — запрос появится здесь.',
+                  textAlign: TextAlign.center,
+                  style: GoogleFonts.inter(fontSize: 14, color: muted),
+                ),
+              ],
+            ),
+          );
+        }
+        return ListView.builder(
+          padding: const EdgeInsets.all(12),
+          itemCount: requests.length,
+          itemBuilder: (context, index) =>
+              _buildFriendRequestCard(requests[index]),
+        );
+      },
+    );
+  }
+
+  Widget _buildFriendRequestCard(FriendRequest request) {
+    final scheme = Theme.of(context).colorScheme;
+    final dividerColor = Theme.of(context).dividerColor;
+    final secondary = scheme.onSurface.withOpacity(0.65);
+    final hasAvatar =
+        request.fromAvatarUrl != null && request.fromAvatarUrl!.isNotEmpty;
+    final name = request.fromName?.isNotEmpty == true
+        ? request.fromName!
+        : (request.fromUsername != null
+            ? '@${request.fromUsername}'
+            : 'Пользователь');
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      decoration: BoxDecoration(
+        color: scheme.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: dividerColor),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          children: [
+            Stack(
+              children: [
+                Container(
+                  width: 64,
+                  height: 64,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(color: AppColors.brand, width: 2),
+                  ),
+                  child: ClipOval(
+                    child: hasAvatar
+                        ? Image.network(
+                            request.fromAvatarUrl!,
+                            fit: BoxFit.cover,
+                            errorBuilder: (context, error, stackTrace) =>
+                                _buildDefaultAvatar(),
+                          )
+                        : _buildDefaultAvatar(),
+                  ),
+                ),
+                Positioned(
+                  bottom: 0,
+                  right: 0,
+                  child: Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: AppColors.brand,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: scheme.surface, width: 2),
+                    ),
+                    child: const Icon(Icons.group_add_rounded,
+                        color: Colors.white, size: 14),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.inter(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                      color: scheme.onSurface,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'хочет добавить вас в друзья',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.inter(fontSize: 14, color: secondary),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: ElevatedButton(
+                          onPressed: () => _acceptFriendRequest(request),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppColors.brand,
+                            foregroundColor: Colors.white,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                          ),
+                          child: Text(
+                            'Принять',
+                            style:
+                                GoogleFonts.inter(fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: () => _declineFriendRequest(request),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: scheme.onSurface,
+                            side: BorderSide(color: dividerColor),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                          ),
+                          child: Text(
+                            'Отклонить',
+                            style: GoogleFonts.inter(
+                              fontWeight: FontWeight.w600,
+                              color: secondary,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _acceptFriendRequest(FriendRequest request) async {
+    final uid = currentUserId;
+    if (uid == null) return;
+    try {
+      await _friendsService.acceptRequest(myUid: uid, fromUid: request.fromUid);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+              'Теперь вы друзья с ${request.fromName ?? 'пользователем'}!'),
+          backgroundColor: Colors.green,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Ошибка: $e'), backgroundColor: Colors.red),
+      );
+    }
+  }
+
+  Future<void> _declineFriendRequest(FriendRequest request) async {
+    final uid = currentUserId;
+    if (uid == null) return;
+    try {
+      await _friendsService.declineRequest(myUid: uid, fromUid: request.fromUid);
+    } catch (_) {}
   }
 
   Widget _buildErrorView({

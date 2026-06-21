@@ -1,7 +1,7 @@
 import 'dart:async';
-import 'dart:collection';
 
 import 'package:dating_app/services/dnd_service.dart';
+import 'package:dating_app/services/notification_settings_service.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
@@ -11,49 +11,60 @@ import 'package:google_fonts/google_fonts.dart';
 /// API is intentionally tiny:
 ///   InAppBanner.show(BannerPayload(...));
 ///
-/// The service de-duplicates and throttles per-key so a chatty sender can't
-/// spam the banner stack.
+/// Анти-спам: одновременно виден только один баннер. Пока он висит, новые
+/// события не плодят баннеры, а увеличивают счётчик «ещё N» на текущем. Между
+/// баннерами выдерживается пауза [_minGap] — лишние события в паузе
+/// игнорируются. Категории можно отключать в настройках уведомлений.
 class InAppBanner {
   InAppBanner._();
 
   /// Global navigator key wired into the root [MaterialApp] in `main.dart`.
-  /// We need it to insert overlay entries from background streams and to
-  /// route taps (open chat, open profile).
   static final GlobalKey<NavigatorState> navigatorKey =
       GlobalKey<NavigatorState>();
 
-  /// Min delay between consecutive banners for the same logical key
-  /// (e.g. the same sender). Prevents animation spam.
-  static const Duration _throttle = Duration(seconds: 4);
+  /// Минимальная пауза между появлениями баннеров.
+  static const Duration _minGap = Duration(seconds: 5);
 
-  static final Map<String, DateTime> _lastShownByKey = HashMap();
+  static DateTime? _lastShownAt;
   static OverlayEntry? _current;
+  static _BannerOverlayState? _currentState;
 
   static void show(BannerPayload payload) {
     // Режим «Не беспокоить» — гасим все баннеры (звонки идут отдельно).
     if (DndService.instance.isOn) return;
 
+    // Категория отключена в настройках уведомлений — молча пропускаем.
+    final cat = payload.category;
+    if (cat != null && !NotificationSettingsService.instance.isEnabled(cat)) {
+      return;
+    }
+
     final overlay = navigatorKey.currentState?.overlay;
     if (overlay == null) return;
 
-    final now = DateTime.now();
-    final last = _lastShownByKey[payload.throttleKey];
-    if (last != null && now.difference(last) < _throttle) {
-      // Silent skip — keeps spammy senders from flooding the screen.
+    // Баннер уже виден — не плодим новые, а копим счётчик «ещё N».
+    if (_current != null && _currentState != null) {
+      _currentState!.addExtra();
       return;
     }
-    _lastShownByKey[payload.throttleKey] = now;
 
-    // Replace any in-flight banner so the newest event always wins.
-    _current?.remove();
-    _current = null;
+    // Анти-спам: не чаще одного баннера в [_minGap]. В паузе между баннерами
+    // лишние события игнорируем — экран не заливается уведомлениями.
+    final now = DateTime.now();
+    if (_lastShownAt != null && now.difference(_lastShownAt!) < _minGap) {
+      return;
+    }
+    _lastShownAt = now;
 
     late OverlayEntry entry;
     entry = OverlayEntry(
       builder: (_) => _BannerOverlay(
         payload: payload,
         onDismiss: () {
-          if (_current == entry) _current = null;
+          if (_current == entry) {
+            _current = null;
+            _currentState = null;
+          }
           entry.remove();
         },
       ),
@@ -62,9 +73,10 @@ class InAppBanner {
     overlay.insert(entry);
   }
 
-  /// Drops the throttle cache (e.g. on logout).
+  /// Drops the throttle cache and any visible banner (e.g. on logout).
   static void reset() {
-    _lastShownByKey.clear();
+    _lastShownAt = null;
+    _currentState = null;
     _current?.remove();
     _current = null;
   }
@@ -79,6 +91,7 @@ class BannerPayload {
     this.icon,
     this.accentColor,
     this.onTap,
+    this.category,
   });
 
   final String throttleKey;
@@ -88,6 +101,9 @@ class BannerPayload {
   final IconData? icon;
   final Color? accentColor;
   final VoidCallback? onTap;
+
+  /// Категория для проверки настроек уведомлений. null — показывать всегда.
+  final NotifCategory? category;
 }
 
 class _BannerOverlay extends StatefulWidget {
@@ -115,15 +131,26 @@ class _BannerOverlayState extends State<_BannerOverlay>
   Timer? _autoDismiss;
   double _dragDy = 0;
 
+  /// Сколько ещё событий пришло, пока баннер висит.
+  int _extra = 0;
+
   @override
   void initState() {
     super.initState();
+    InAppBanner._currentState = this;
     _ctrl.forward();
-    _autoDismiss = Timer(const Duration(seconds: 4), _dismiss);
+    _autoDismiss = Timer(const Duration(seconds: 5), _dismiss);
+  }
+
+  /// Вызывается сервисом, когда во время показа приходит ещё одно событие.
+  void addExtra() {
+    if (!mounted) return;
+    setState(() => _extra++);
   }
 
   @override
   void dispose() {
+    if (InAppBanner._currentState == this) InAppBanner._currentState = null;
     _autoDismiss?.cancel();
     _ctrl.dispose();
     super.dispose();
@@ -150,6 +177,11 @@ class _BannerOverlayState extends State<_BannerOverlay>
     final accent = widget.payload.accentColor ?? scheme.primary;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final bg = isDark ? const Color(0xFF1F1F26) : Colors.white;
+
+    // Текст «ещё N» при накоплении.
+    final body = _extra > 0
+        ? 'и ещё $_extra ${_plural(_extra)}'
+        : widget.payload.body;
 
     return Positioned(
       top: 0,
@@ -221,10 +253,10 @@ class _BannerOverlayState extends State<_BannerOverlay>
                                     color: scheme.onSurface,
                                   ),
                                 ),
-                                if (widget.payload.body.isNotEmpty) ...[
+                                if (body.isNotEmpty) ...[
                                   const SizedBox(height: 2),
                                   Text(
-                                    widget.payload.body,
+                                    body,
                                     maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
                                     style: GoogleFonts.inter(
@@ -238,15 +270,33 @@ class _BannerOverlayState extends State<_BannerOverlay>
                               ],
                             ),
                           ),
-                          const SizedBox(width: 4),
-                          Container(
-                            width: 4,
-                            height: 36,
-                            decoration: BoxDecoration(
-                              color: accent,
-                              borderRadius: BorderRadius.circular(2),
+                          const SizedBox(width: 6),
+                          if (_extra > 0)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: accent,
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Text(
+                                '+$_extra',
+                                style: GoogleFonts.inter(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            )
+                          else
+                            Container(
+                              width: 4,
+                              height: 36,
+                              decoration: BoxDecoration(
+                                color: accent,
+                                borderRadius: BorderRadius.circular(2),
+                              ),
                             ),
-                          ),
                         ],
                       ),
                     ),
@@ -258,6 +308,16 @@ class _BannerOverlayState extends State<_BannerOverlay>
         ),
       ),
     );
+  }
+
+  String _plural(int n) {
+    final mod10 = n % 10;
+    final mod100 = n % 100;
+    if (mod10 == 1 && mod100 != 11) return 'уведомление';
+    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20)) {
+      return 'уведомления';
+    }
+    return 'уведомлений';
   }
 }
 

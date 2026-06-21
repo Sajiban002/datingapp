@@ -726,7 +726,8 @@ class _ChatPageState extends State<ChatPage> {
           top: false,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
-            child: Column(
+            child: SingleChildScrollView(
+              child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -804,6 +805,7 @@ class _ChatPageState extends State<ChatPage> {
                   }).toList(),
                 ),
               ],
+              ),
             ),
           ),
         );
@@ -1914,6 +1916,15 @@ class _SnapshotBubble extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final maxH = MediaQuery.of(context).size.height * 0.42;
+    // Видео-кружок в оверлее показываем статичной круглой превью (без live-
+    // плеера). Иначе на вебе всплывает родное меню браузера, а сам кружок
+    // расползается в овал.
+    if (message.isVideoNote) {
+      return _StaticVideoNoteSnapshot(
+        thumbUrl: message.videoNoteThumbUrl,
+        isMe: isMe,
+      );
+    }
     return ConstrainedBox(
       constraints: BoxConstraints(maxHeight: maxH),
       child: ClipRect(
@@ -1924,6 +1935,67 @@ class _SnapshotBubble extends StatelessWidget {
           groupTop: groupTop,
           groupBottom: groupBottom,
         ),
+      ),
+    );
+  }
+}
+
+/// Статичный круглый снимок видео-кружка для оверлея действий: квадрат 140×140
+/// → ровный круг, без HTML-видео. Соотношение сторон фиксировано, овал
+/// исключён.
+class _StaticVideoNoteSnapshot extends StatelessWidget {
+  const _StaticVideoNoteSnapshot({
+    required this.thumbUrl,
+    required this.isMe,
+  });
+
+  final String? thumbUrl;
+  final bool isMe;
+
+  @override
+  Widget build(BuildContext context) {
+    const double size = 140;
+    final ring = isMe ? Colors.white : Theme.of(context).colorScheme.primary;
+    final hasThumb = thumbUrl != null && thumbUrl!.isNotEmpty;
+    return SizedBox(
+      width: size,
+      height: size,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          Container(
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(color: ring.withOpacity(0.45), width: 3),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(6),
+            child: ClipOval(
+              child: SizedBox.expand(
+                child: ColoredBox(
+                  color: Colors.black,
+                  child: hasThumb
+                      ? Image.network(
+                          thumbUrl!,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                        )
+                      : const SizedBox.shrink(),
+                ),
+              ),
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.all(8),
+            decoration: BoxDecoration(
+              color: Colors.black.withOpacity(0.45),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(Icons.play_arrow_rounded,
+                color: Colors.white, size: 26),
+          ),
+        ],
       ),
     );
   }

@@ -4,7 +4,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:dating_app/constants/colors.dart';
+import 'package:dating_app/theme/app_colors.dart';
 import 'package:dating_app/pages/main_navigation_page.dart';
 import 'package:dating_app/pages/resubmit_verification_page.dart';
 import 'package:dating_app/services/verification_service.dart';
@@ -104,14 +104,15 @@ class _VerificationPendingPageState extends State<VerificationPendingPage> with 
         onWillPop: () async => false,
         child: AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-          title: Row(
+          title: const Row(
             children: [
-              Icon(Icons.warning_amber_rounded, color: Colors.orange[700], size: 28),
-              const SizedBox(width: 8),
-              const Expanded(
+              Icon(Icons.warning_amber_rounded,
+                  color: AppColors.warning, size: 26),
+              SizedBox(width: 8),
+              Expanded(
                 child: Text(
                   'Верификация отклонена',
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: 18),
                 ),
               ),
             ],
@@ -123,28 +124,25 @@ class _VerificationPendingPageState extends State<VerificationPendingPage> with 
               Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: Colors.orange[50],
+                  color: AppColors.warning.withOpacity(0.08),
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: Colors.orange[200]!),
+                  border:
+                      Border.all(color: AppColors.warning.withOpacity(0.35)),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
+                    const Text(
                       'Причина отклонения:',
                       style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        color: Colors.orange[900],
+                        fontWeight: FontWeight.w600,
                         fontSize: 14,
                       ),
                     ),
                     const SizedBox(height: 6),
                     Text(
                       reason,
-                      style: TextStyle(
-                        color: Colors.orange[900],
-                        fontSize: 14,
-                      ),
+                      style: const TextStyle(fontSize: 14),
                     ),
                   ],
                 ),
@@ -152,7 +150,7 @@ class _VerificationPendingPageState extends State<VerificationPendingPage> with 
               const SizedBox(height: 16),
               const Text(
                 'Вы можете подать документы повторно или продолжить использование приложения без верификации.',
-                style: TextStyle(fontSize: 14, color: Colors.black87),
+                style: TextStyle(fontSize: 14),
               ),
             ],
           ),
@@ -164,13 +162,8 @@ class _VerificationPendingPageState extends State<VerificationPendingPage> with 
                   MaterialPageRoute(builder: (context) => const MainNavigationPage()),
                 );
               },
-              child: Text(
-                'Продолжить без верификации',
-                style: TextStyle(
-                  color: Colors.grey[700],
-                  fontSize: 14,
-                ),
-              ),
+              child: const Text('Продолжить без верификации',
+                  style: TextStyle(fontSize: 14)),
             ),
             ElevatedButton(
               onPressed: () {
@@ -184,20 +177,11 @@ class _VerificationPendingPageState extends State<VerificationPendingPage> with 
                 );
               },
               style: ElevatedButton.styleFrom(
-                backgroundColor: hexToColor('#FF0D45'),
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
+                minimumSize: Size.zero,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
               ),
-              child: const Text(
-                'Подать заново',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 14,
-                ),
-              ),
+              child: const Text('Подать заново'),
             ),
           ],
         ),
@@ -242,9 +226,11 @@ class _VerificationPendingPageState extends State<VerificationPendingPage> with 
               }
             },
             style: ElevatedButton.styleFrom(
-              backgroundColor: hexToColor('#FF0D45'),
+              minimumSize: Size.zero,
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
             ),
-            child: const Text('Пропустить', style: TextStyle(color: Colors.white)),
+            child: const Text('Пропустить'),
           ),
         ],
       ),
@@ -253,8 +239,8 @@ class _VerificationPendingPageState extends State<VerificationPendingPage> with 
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return Scaffold(
-      backgroundColor: Colors.white,
       body: SafeArea(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24.0),
@@ -266,104 +252,96 @@ class _VerificationPendingPageState extends State<VerificationPendingPage> with 
               ScaleTransition(
                 scale: _pulseAnimation,
                 child: Container(
-                  width: 120,
-                  height: 120,
+                  width: 110,
+                  height: 110,
                   decoration: BoxDecoration(
-                    color: hexToColor('#FF0D45').withOpacity(0.1),
+                    color: scheme.primary.withOpacity(0.08),
                     shape: BoxShape.circle,
                   ),
                   child: Icon(
                     Icons.hourglass_empty_rounded,
-                    size: 60,
-                    color: hexToColor('#FF0D45'),
+                    size: 52,
+                    color: scheme.primary,
                   ),
                 ),
               ),
-              
-              const SizedBox(height: 40),
-              
-              const Text(
+
+              const SizedBox(height: 36),
+
+              Text(
                 'Проверка документов',
                 style: TextStyle(
-                  fontSize: 28,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.black87,
+                  fontSize: 26,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -0.4,
+                  color: scheme.onSurface,
                 ),
                 textAlign: TextAlign.center,
               ),
-              
-              const SizedBox(height: 16),
-              
+
+              const SizedBox(height: 12),
+
               Text(
                 'Ваши документы отправлены на проверку модератору. Это может занять до 24 часов.',
                 style: TextStyle(
-                  fontSize: 16,
-                  color: Colors.grey[600],
+                  fontSize: 15,
+                  color: scheme.onSurface.withOpacity(0.55),
                   height: 1.5,
                 ),
                 textAlign: TextAlign.center,
               ),
-              
-              const SizedBox(height: 40),
-              
+
+              const SizedBox(height: 36),
+
               _buildInfoCard(
-                icon: Icons.security,
+                icon: Icons.security_rounded,
                 title: 'Безопасность',
-                description: 'Ваши данные надежно защищены и не будут переданы третьим лицам',
-                color: Colors.green,
+                description:
+                    'Ваши данные надёжно защищены и не будут переданы третьим лицам',
+                color: AppColors.success,
               ),
-              
-              const SizedBox(height: 16),
-              
+
+              const SizedBox(height: 12),
+
               _buildInfoCard(
-                icon: Icons.schedule,
+                icon: Icons.schedule_rounded,
                 title: 'Время проверки',
                 description: 'Обычно проверка занимает от 2 до 24 часов',
-                color: Colors.blue,
+                color: AppColors.info,
               ),
-              
-              const SizedBox(height: 16),
-              
+
+              const SizedBox(height: 12),
+
               _buildInfoCard(
-                icon: Icons.notifications_active,
+                icon: Icons.notifications_active_rounded,
                 title: 'Уведомление',
                 description: 'Мы сообщим вам о результате проверки',
-                color: Colors.orange,
+                color: AppColors.warning,
               ),
-              
-              const SizedBox(height: 40),
-              
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: Colors.grey[100],
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Column(
-                  children: [
-                    Text(
-                      'Не хотите ждать?',
+
+              const SizedBox(height: 36),
+
+              Column(
+                children: [
+                  Text(
+                    'Не хотите ждать?',
+                    style: TextStyle(
+                      fontSize: 14,
+                      color: scheme.onSurface.withOpacity(0.55),
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _skipVerification,
+                    child: const Text(
+                      'Пропустить верификацию',
                       style: TextStyle(
-                        fontSize: 14,
-                        color: Colors.grey[700],
-                        fontWeight: FontWeight.w500,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
-                    const SizedBox(height: 8),
-                    TextButton(
-                      onPressed: _skipVerification,
-                      child: Text(
-                        'Пропустить верификацию',
-                        style: TextStyle(
-                          color: hexToColor('#FF0D45'),
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                          decoration: TextDecoration.underline,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
               
               const SizedBox(height: 40),
@@ -380,24 +358,26 @@ class _VerificationPendingPageState extends State<VerificationPendingPage> with 
     required String description,
     required Color color,
   }) {
+    final scheme = Theme.of(context).colorScheme;
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: color.withOpacity(0.1),
+        color: scheme.surface,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: color.withOpacity(0.3)),
+        border: Border.all(color: Theme.of(context).dividerColor),
       ),
       child: Row(
         children: [
           Container(
-            padding: const EdgeInsets.all(12),
+            width: 44,
+            height: 44,
             decoration: BoxDecoration(
-              color: color.withOpacity(0.2),
+              color: color.withOpacity(0.1),
               shape: BoxShape.circle,
             ),
-            child: Icon(icon, color: color, size: 24),
+            child: Icon(icon, color: color, size: 22),
           ),
-          const SizedBox(width: 16),
+          const SizedBox(width: 14),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -405,17 +385,18 @@ class _VerificationPendingPageState extends State<VerificationPendingPage> with 
                 Text(
                   title,
                   style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                    color: color.withOpacity(0.9),
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    color: scheme.onSurface,
                   ),
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 3),
                 Text(
                   description,
                   style: TextStyle(
                     fontSize: 13,
-                    color: Colors.grey[700],
+                    height: 1.4,
+                    color: scheme.onSurface.withOpacity(0.55),
                   ),
                 ),
               ],

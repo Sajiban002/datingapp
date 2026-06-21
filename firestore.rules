@@ -56,6 +56,16 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // --------------------------- settings --------------------------
+    // Глобальные настройки приложения, напр. settings/verification
+    // { mlEnabled: bool } — переключатель Cloud Vision в админ-панели.
+    // Читать может любой авторизованный (клиент показывает «ИИ-проверка
+    // недоступна», когда выключено). Менять — только админ.
+    match /settings/{docId} {
+      allow read:  if isSignedIn();
+      allow write: if isAdmin();
+    }
+
     // --------------------------- usernames -------------------------
     // Реестр уникальных ников: usernames/{usernameLower} -> { uid, takenAt }.
     // Читать может любой авторизованный (для поиска / проверки доступности).
@@ -137,10 +147,20 @@ service cloud.firestore {
     // --------------------------- 1-на-1 чаты -----------------------
 
     match /chats/{chatId} {
-      allow read, write: if isSignedIn();
+      // Доступ к чату — только у его участников (массив participants).
+      // Запрос вида where('participants', arrayContains: uid) проходит,
+      // а попытка прочитать всю коллекцию `chats` целиком — отклоняется.
+      allow read, update, delete: if isSignedIn()
+          && request.auth.uid in resource.data.participants;
+      allow create: if isSignedIn()
+          && request.auth.uid in request.resource.data.participants;
 
       match /messages/{messageId} {
-        allow read, write: if isSignedIn();
+        // Сообщения читает и пишет только участник родительского чата.
+        allow read, write: if isSignedIn()
+            && request.auth.uid in
+               get(/databases/$(database)/documents/chats/$(chatId))
+                 .data.participants;
       }
     }
 
@@ -163,10 +183,16 @@ service cloud.firestore {
                        (resource.data.createdBy == request.auth.uid || isAdmin());
 
       match /messages/{messageId} {
-        allow read:        if isSignedIn();
-        // Создавать может любой авторизованный — проверять авторство
-        // через auth.uid в rules тут нецелесообразно (системные сообщения
-        // тоже идут через клиент, без Cloud Functions).
+        // Историю комнаты видят только её участники — так приватные комнаты
+        // остаются приватными на уровне базы, а не только в интерфейсе.
+        // get() к одному и тому же документу комнаты кэшируется, поэтому
+        // лимит вызовов на запрос не превышается.
+        allow read:        if isSignedIn()
+            && request.auth.uid in
+               get(/databases/$(database)/documents/rooms/$(roomId))
+                 .data.participants;
+        // Создавать может любой авторизованный — системные сообщения
+        // («вышел», «создал комнату») идут через клиент без Cloud Functions.
         allow create:      if isSignedIn();
         allow update, delete: if isAdmin() ||
                          (isSignedIn() && resource.data.authorId == request.auth.uid);
@@ -187,8 +213,12 @@ service cloud.firestore {
     // --------------------------- уведомления -----------------------
     // На клиенте фильтруем по полю `userId`.
     match /notifications/{id} {
-      allow read, create: if isSignedIn();
-      allow update, delete: if isSignedIn();
+      // Создавать уведомление можно для другого пользователя (лайк, заявка
+      // в друзья, решение по верификации), поэтому create открыт.
+      // Читать, помечать прочитанным и удалять — только адресат (userId).
+      allow create: if isSignedIn();
+      allow read, update, delete: if isSignedIn()
+          && resource.data.userId == request.auth.uid;
     }
 
     // --------------------------- блокировки -----------------------

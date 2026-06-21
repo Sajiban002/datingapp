@@ -1,7 +1,7 @@
 
 import 'package:flutter/material.dart';
-import 'package:dating_app/constants/colors.dart';
 import 'package:dating_app/services/location_service.dart';
+import 'package:dating_app/theme/app_colors.dart';
 
 class LocationStepWidget extends StatefulWidget {
   final Function(LocationData?) onLocationChanged;
@@ -24,7 +24,7 @@ class LocationStepWidget extends StatefulWidget {
 class _LocationStepWidgetState extends State<LocationStepWidget> {
   final _locationService = LocationService();
   final _cityController = TextEditingController();
-  
+
   bool _isLoadingLocation = false;
   LocationData? _currentLocation;
   String? _errorMessage;
@@ -50,17 +50,17 @@ class _LocationStepWidgetState extends State<LocationStepWidget> {
 
     try {
       final location = await _locationService.getCurrentLocation();
-      
+
       if (location != null && mounted) {
         setState(() {
           _currentLocation = location;
           _cityController.text = location.city;
         });
-        
+
         widget.onLocationChanged(location);
         widget.onCityChanged(location.city);
-        
-        _showSnackBar('✅ Местоположение определено: ${location.city}');
+
+        _showSnackBar('Местоположение определено: ${location.city}');
       }
     } on LocationException catch (e) {
       if (mounted) {
@@ -70,7 +70,7 @@ class _LocationStepWidgetState extends State<LocationStepWidget> {
     } catch (e) {
       if (mounted) {
         setState(() => _errorMessage = 'Не удалось определить местоположение');
-        _showSnackBar('Ошибка: $e', isError: true);
+        _showSnackBar('Не удалось определить местоположение', isError: true);
       }
     } finally {
       if (mounted) {
@@ -84,7 +84,7 @@ class _LocationStepWidgetState extends State<LocationStepWidget> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(message),
-        backgroundColor: isError ? Colors.red : Colors.green,
+        backgroundColor: isError ? AppColors.error : AppColors.success,
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         duration: Duration(seconds: isError ? 4 : 2),
@@ -94,38 +94,35 @@ class _LocationStepWidgetState extends State<LocationStepWidget> {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return SingleChildScrollView(
       padding: const EdgeInsets.all(24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _buildStepHeader(),
-          const SizedBox(height: 32),
-          
+          const SizedBox(height: 28),
           _buildGPSCard(),
-          
           const SizedBox(height: 24),
-          
           Row(
             children: [
-              Expanded(child: Divider(color: Colors.grey[300])),
+              const Expanded(child: Divider()),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: Text(
                   'или введите вручную',
-                  style: TextStyle(color: Colors.grey[600]),
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: scheme.onSurface.withOpacity(0.5),
+                  ),
                 ),
               ),
-              Expanded(child: Divider(color: Colors.grey[300])),
+              const Expanded(child: Divider()),
             ],
           ),
-          
           const SizedBox(height: 24),
-          
           _buildCityTextField(),
-          
           const SizedBox(height: 24),
-          
           _buildPopularCities(),
         ],
       ),
@@ -133,39 +130,41 @@ class _LocationStepWidgetState extends State<LocationStepWidget> {
   }
 
   Widget _buildStepHeader() {
+    final scheme = Theme.of(context).colorScheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
           decoration: BoxDecoration(
-            color: hexToColor('#FF0D45').withOpacity(0.1),
+            color: scheme.primary.withOpacity(0.1),
             borderRadius: BorderRadius.circular(20),
           ),
           child: Text(
             '3/3',
             style: TextStyle(
               fontSize: 14,
-              fontWeight: FontWeight.bold,
-              color: hexToColor('#FF0D45'),
+              fontWeight: FontWeight.w700,
+              color: scheme.primary,
             ),
           ),
         ),
         const SizedBox(height: 12),
-        const Text(
+        Text(
           'Ваше местоположение',
           style: TextStyle(
-            fontSize: 28,
-            fontWeight: FontWeight.bold,
-            color: Colors.black87,
+            fontSize: 26,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -0.4,
+            color: scheme.onSurface,
           ),
         ),
         const SizedBox(height: 4),
         Text(
-          'Укажите где вы находитесь',
+          'Укажите, где вы находитесь',
           style: TextStyle(
-            fontSize: 16,
-            color: Colors.grey[600],
+            fontSize: 15,
+            color: scheme.onSurface.withOpacity(0.55),
           ),
         ),
       ],
@@ -173,94 +172,84 @@ class _LocationStepWidgetState extends State<LocationStepWidget> {
   }
 
   Widget _buildGPSCard() {
+    final scheme = Theme.of(context).colorScheme;
+    final hasLocation = _currentLocation != null;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [
-            hexToColor('#FF0D45').withOpacity(0.8),
-            hexToColor('#99082A').withOpacity(0.9),
-          ],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
+        color: scheme.surface,
         borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-            color: hexToColor('#FF0D45').withOpacity(0.3),
-            blurRadius: 20,
-            offset: const Offset(0, 10),
-          ),
-        ],
+        border: Border.all(color: Theme.of(context).dividerColor),
       ),
       child: Column(
         children: [
-          Icon(
-            _currentLocation != null ? Icons.location_on : Icons.my_location,
-            size: 60,
-            color: Colors.white,
+          Container(
+            width: 64,
+            height: 64,
+            decoration: BoxDecoration(
+              color: scheme.primary.withOpacity(0.08),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(
+              hasLocation ? Icons.location_on_rounded : Icons.my_location_rounded,
+              size: 30,
+              color: scheme.primary,
+            ),
           ),
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
           Text(
             _currentLocation?.city ?? 'Определить местоположение',
-            style: const TextStyle(
-              fontSize: 24,
-              fontWeight: FontWeight.bold,
-              color: Colors.white,
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w600,
+              color: scheme.onSurface,
             ),
             textAlign: TextAlign.center,
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           Text(
-            _currentLocation != null 
+            hasLocation
                 ? _currentLocation!.formattedLocation
                 : 'Используйте GPS для точного определения',
             style: TextStyle(
               fontSize: 14,
-              color: Colors.white.withOpacity(0.9),
+              color: scheme.onSurface.withOpacity(0.55),
             ),
             textAlign: TextAlign.center,
           ),
           if (_errorMessage != null) ...[
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: BoxDecoration(
-                color: Colors.white.withOpacity(0.2),
-                borderRadius: BorderRadius.circular(8),
+                color: AppColors.error.withOpacity(0.08),
+                borderRadius: BorderRadius.circular(10),
               ),
               child: Text(
                 _errorMessage!,
-                style: const TextStyle(
-                  fontSize: 12,
-                  color: Colors.white,
-                ),
+                style: const TextStyle(fontSize: 12, color: AppColors.error),
                 textAlign: TextAlign.center,
               ),
             ),
           ],
-          const SizedBox(height: 20),
-          ElevatedButton.icon(
-            onPressed: _isLoadingLocation ? null : _getCurrentLocation,
-            icon: _isLoadingLocation
-                ? const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
-                    ),
-                  )
-                : const Icon(Icons.gps_fixed),
-            label: Text(_isLoadingLocation ? 'Определяем...' : 'Определить местоположение'),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.white,
-              foregroundColor: hexToColor('#FF0D45'),
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(25),
-              ),
+          const SizedBox(height: 18),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              onPressed: _isLoadingLocation ? null : _getCurrentLocation,
+              icon: _isLoadingLocation
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                      ),
+                    )
+                  : const Icon(Icons.gps_fixed_rounded, size: 20),
+              label: Text(
+                  _isLoadingLocation ? 'Определяем…' : 'Определить автоматически'),
             ),
           ),
         ],
@@ -269,15 +258,16 @@ class _LocationStepWidgetState extends State<LocationStepWidget> {
   }
 
   Widget _buildCityTextField() {
+    final scheme = Theme.of(context).colorScheme;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
           'Город',
           style: TextStyle(
-            fontSize: 16,
+            fontSize: 15,
             fontWeight: FontWeight.w600,
-            color: Colors.grey[800],
+            color: scheme.onSurface,
           ),
         ),
         const SizedBox(height: 8),
@@ -285,31 +275,9 @@ class _LocationStepWidgetState extends State<LocationStepWidget> {
           controller: _cityController,
           onChanged: widget.onCityChanged,
           decoration: InputDecoration(
-            hintText: 'Например: Астана, Алматы, Шымкент...',
-            hintStyle: TextStyle(color: Colors.grey[400]),
-            prefixIcon: Icon(Icons.location_city, color: hexToColor('#FF0D45')),
-            filled: true,
-            fillColor: Colors.white,
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: BorderSide(color: Colors.grey[300]!),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: BorderSide(color: Colors.grey[300]!),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: BorderSide(color: hexToColor('#FF0D45'), width: 2),
-            ),
-            errorBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: const BorderSide(color: Colors.red),
-            ),
-            focusedErrorBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-              borderSide: const BorderSide(color: Colors.red, width: 2),
-            ),
+            hintText: 'Например: Астана, Алматы, Шымкент…',
+            prefixIcon: Icon(Icons.location_city_rounded,
+                size: 20, color: scheme.onSurface.withOpacity(0.4)),
           ),
           validator: (val) {
             if (val?.isEmpty ?? true) return 'Введите название города';
@@ -321,6 +289,7 @@ class _LocationStepWidgetState extends State<LocationStepWidget> {
   }
 
   Widget _buildPopularCities() {
+    final scheme = Theme.of(context).colorScheme;
     final cities = [
       'Астана',
       'Алматы',
@@ -344,11 +313,11 @@ class _LocationStepWidgetState extends State<LocationStepWidget> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          'Популярные города Казахстана',
+          'Популярные города',
           style: TextStyle(
-            fontSize: 16,
+            fontSize: 15,
             fontWeight: FontWeight.w600,
-            color: Colors.grey[800],
+            color: scheme.onSurface,
           ),
         ),
         const SizedBox(height: 12),
@@ -359,34 +328,32 @@ class _LocationStepWidgetState extends State<LocationStepWidget> {
             final isSelected = _cityController.text == city;
             return GestureDetector(
               onTap: () {
-                setState(() {
-                  _cityController.text = city;
-                });
+                setState(() => _cityController.text = city);
                 widget.onCityChanged(city);
               },
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
                 decoration: BoxDecoration(
-                  color: isSelected 
-                      ? hexToColor('#FF0D45').withOpacity(0.1)
-                      : Colors.white,
+                  color: isSelected
+                      ? scheme.primary.withOpacity(0.1)
+                      : scheme.surface,
                   borderRadius: BorderRadius.circular(20),
                   border: Border.all(
-                    color: isSelected 
-                        ? hexToColor('#FF0D45')
-                        : Colors.grey[300]!,
-                    width: isSelected ? 2 : 1,
+                    color: isSelected
+                        ? scheme.primary
+                        : Theme.of(context).dividerColor,
                   ),
                 ),
                 child: Text(
                   city,
                   style: TextStyle(
-                    color: isSelected 
-                        ? hexToColor('#FF0D45')
-                        : Colors.grey[700],
-                    fontWeight: isSelected 
-                        ? FontWeight.bold 
-                        : FontWeight.normal,
+                    fontSize: 14,
+                    color: isSelected
+                        ? scheme.primary
+                        : scheme.onSurface.withOpacity(0.75),
+                    fontWeight:
+                        isSelected ? FontWeight.w600 : FontWeight.w400,
                   ),
                 ),
               ),

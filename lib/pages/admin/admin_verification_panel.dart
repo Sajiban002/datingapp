@@ -351,6 +351,7 @@ class _AdminVerificationPanelState extends State<AdminVerificationPanel> {
     final selfieUrl = data['selfieUrl'] as String?;
     final documentUrl = data['documentUrl'] as String?;
     final reviewNotes = data['reviewNotes'] as String?;
+    final extractedName = (data['extractedName'] as String?)?.trim();
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -397,6 +398,29 @@ class _AdminVerificationPanelState extends State<AdminVerificationPanel> {
             ),
             const SizedBox(height: 16),
             _UserRow(userId: userId),
+            if (extractedName != null && extractedName.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  const Icon(Icons.badge_outlined,
+                      size: 16, color: AppColors.textMuted),
+                  const SizedBox(width: 6),
+                  Text('Имя из документа: ',
+                      style: const TextStyle(
+                          color: AppColors.textMuted, fontSize: 13)),
+                  Expanded(
+                    child: Text(
+                      extractedName,
+                      style: const TextStyle(
+                        color: AppColors.textPrimary,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
             const SizedBox(height: 16),
             const Divider(height: 1, color: AppColors.divider),
             const SizedBox(height: 16),

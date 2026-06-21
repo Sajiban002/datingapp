@@ -59,6 +59,15 @@ class _AdminMlMonitorPanelState extends State<AdminMlMonitorPanel>
           .collection('settings')
           .doc('verification')
           .set({'mlEnabled': v}, SetOptions(merge: true));
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            content: Text('Не удалось изменить настройку: $e'),
+          ),
+        );
+      }
     } finally {
       if (mounted) setState(() => _toggling = false);
     }
@@ -426,13 +435,19 @@ class _LogEntry extends StatelessWidget {
           ),
           if (autoCheck != null) ...[
             const SizedBox(height: 6),
-            _kv('name_match', autoCheck['matchedName']?.toString() ?? '?',
-                color: autoCheck['matchedName'] == true ? _Term.green : _Term.red),
-            _kv('similarity',
-                '${((autoCheck['nameSimilarity'] as num?)?.toDouble() ?? 0 * 100).toStringAsFixed(0)}%',
+            _kv('doc_name', (autoCheck['extractedName'] as String?) ?? '—',
+                color: ((autoCheck['extractedName'] as String?) ?? '').isNotEmpty
+                    ? _Term.green
+                    : _Term.red),
+            _kv('face_match',
+                '${(((autoCheck['faceSimilarity'] as num?)?.toDouble() ?? 0) * 100).toStringAsFixed(0)}%',
                 color: _Term.cyan),
-            _kv('face_count', autoCheck['faceCount']?.toString() ?? '?',
-                color: (autoCheck['faceCount'] == 1) ? _Term.green : _Term.red),
+            _kv('selfie_faces', autoCheck['selfieFaces']?.toString() ?? '?',
+                color: (autoCheck['selfieFaces'] == 1) ? _Term.green : _Term.red),
+            _kv('doc_faces', autoCheck['documentFaces']?.toString() ?? '?',
+                color: ((autoCheck['documentFaces'] as num?) ?? 0) >= 1
+                    ? _Term.green
+                    : _Term.red),
             _kv('result', passed ? 'PASSED' : 'FAILED',
                 color: passed ? _Term.green : _Term.red),
           ],

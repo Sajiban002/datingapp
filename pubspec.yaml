@@ -38,6 +38,9 @@ dependencies:
   timeago: ^3.6.0
   http: ^1.2.0
 
+  # хэширование паролей приватных комнат (SHA-256)
+  crypto: ^3.0.0
+
   shared_preferences: ^2.2.2
 
   # voice messages

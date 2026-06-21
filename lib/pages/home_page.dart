@@ -1,10 +1,10 @@
 
-import 'package:appinio_swiper/appinio_swiper.dart';
 import 'package:dating_app/models/user_model.dart';
 import 'package:dating_app/services/firestore_service.dart';
 import 'package:dating_app/theme/app_colors.dart';
 import 'package:dating_app/theme/theme_controller.dart';
 import 'package:dating_app/widgets/profile_card.dart';
+import 'package:dating_app/widgets/swipe_deck.dart';
 import 'package:dating_app/widgets/sun_moon_toggle.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/cupertino.dart';
@@ -25,7 +25,8 @@ extension GenderFilterX on GenderFilter {
   }
 }
 
-const _kPrimary = Color(0xFFF54E5E);
+// Единый бренд-акцент из темы — без дублирования hex-значений по страницам.
+const _kPrimary = AppColors.brand;
 
 class HomePage extends StatefulWidget {
   const HomePage({Key? key}) : super(key: key);
@@ -37,7 +38,7 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage>
     with SingleTickerProviderStateMixin {
   final FirestoreService _firestoreService = FirestoreService();
-  AppinioSwiperController _swiperController = AppinioSwiperController();
+  final SwipeDeckController _deckController = SwipeDeckController();
 
   GenderFilter _gender = GenderFilter.all;
 
@@ -46,16 +47,13 @@ class _HomePageState extends State<HomePage>
 
   bool _isLoading = true;
   bool _verifiedOnly = false;
+  bool _deckFinished = false;
   UserModel? _me;
 
   int _swiperGeneration = 0;
 
-  // Живое смещение верхней карточки (для штампов ЛАЙК/НЕТ).
+  // Живое смещение верхней карточки (для оверлея «нравится / нет»).
   final ValueNotifier<Offset> _dragNotifier = ValueNotifier(Offset.zero);
-
-  // ВАЖНО: лента НЕ перестраивается через setState во время/после свайпа —
-  // иначе AppinioSwiper сбивает внутренний индекс (был баг «пропуск каждого
-  // второго»). Поэтому свайп не вызывает setState вообще.
 
   @override
   void initState() {
@@ -65,16 +63,14 @@ class _HomePageState extends State<HomePage>
 
   @override
   void dispose() {
-    _swiperController.dispose();
     _dragNotifier.dispose();
     super.dispose();
   }
 
   void _resetSwiper() {
-    _swiperController.dispose();
-    _swiperController = AppinioSwiperController();
-    _swiperGeneration++;
+    _swiperGeneration++; // новый ключ → колода пересоздаётся с индексом 0
     _recordedSwipes.clear();
+    _deckFinished = false;
     _dragNotifier.value = Offset.zero;
   }
 
@@ -158,28 +154,19 @@ class _HomePageState extends State<HomePage>
     _loadUsers();
   }
 
-  void _onSwipe(
-      int previousIndex, int targetIndex, SwiperActivity activity) {
+  void _onDeckSwipe(int index, bool isLiked) {
     final currentUser = FirebaseAuth.instance.currentUser;
     if (currentUser == null) return;
-    if (previousIndex < 0 || previousIndex >= _users.length) return;
-    if (activity is! Swipe) return;
+    if (index < 0 || index >= _users.length) return;
 
-    _dragNotifier.value = Offset.zero;
-
-    final swipedUser = _users[previousIndex];
+    final swipedUser = _users[index];
     if (swipedUser.uid.startsWith('fake')) return;
     if (!_recordedSwipes.add(swipedUser.uid)) return;
 
-    final isLiked = activity.direction == AxisDirection.right;
-
-    // Никакого setState — иначе перестроится лента и собьётся индекс свайпа.
     if (isLiked) {
       _firestoreService.sendLikeRequest(currentUser.uid, swipedUser.uid);
     }
-
-    _firestoreService.recordSwipe(
-        currentUser.uid, swipedUser.uid, isLiked);
+    _firestoreService.recordSwipe(currentUser.uid, swipedUser.uid, isLiked);
   }
 
   Future<void> _openFilterSheet() async {
@@ -311,7 +298,8 @@ class _HomePageState extends State<HomePage>
           children: [
             _buildTopBar(),
             Expanded(child: _buildBody()),
-            if (_users.isNotEmpty && !_isLoading) _buildButtons(),
+            if (_users.isNotEmpty && !_isLoading && !_deckFinished)
+              _buildButtons(),
           ],
         ),
       ),
@@ -377,44 +365,35 @@ class _HomePageState extends State<HomePage>
           child: CircularProgressIndicator(color: _kPrimary));
     }
 
-    if (_users.isEmpty) {
+    if (_users.isEmpty || _deckFinished) {
       return _buildEmpty();
     }
-
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
       child: Stack(
         children: [
-          AppinioSwiper(
+          SwipeDeck(
             key: ValueKey(_swiperGeneration),
-            controller: _swiperController,
-            cardCount: _users.length,
-            loop: false,
-            // Плавность: чуть больше угол, мягкая длинная анимация,
-            // выше порог срабатывания — карта едет естественнее.
-            maxAngle: 18,
-            threshold: 70,
-            duration: const Duration(milliseconds: 350),
-            // Стопка карт сзади — ощущение глубины.
-            backgroundCardCount: 2,
-            backgroundCardScale: 0.94,
-            backgroundCardOffset: const Offset(0, 24),
-            onCardPositionChanged: (pos) =>
-                _dragNotifier.value = pos.offset,
-            onSwipeEnd: _onSwipe,
-            onSwipeCancelled: (_) => _dragNotifier.value = Offset.zero,
+            controller: _deckController,
+            itemCount: _users.length,
+            threshold: 95,
+            maxAngleDeg: 16,
+            backgroundCards: 2,
+            onSwipe: _onDeckSwipe,
+            onDrag: (offset) => _dragNotifier.value = offset,
+            onStackFinished: () {
+              if (mounted) setState(() => _deckFinished = true);
+            },
             cardBuilder: (context, index) {
-              if (index < 0 || index >= _users.length) {
-                return const SizedBox.shrink();
-              }
               final user = _users[index];
               final isFakeUser = user.uid.startsWith('fake');
-
               return ProfileCard(
                 key: ValueKey('pc-${user.uid}'),
                 user: user,
                 isLocalImage: isFakeUser,
+                // В ленте показываем @username (только у PRO/Plus).
+                showHandle: true,
               );
             },
           ),
@@ -503,7 +482,7 @@ class _HomePageState extends State<HomePage>
             color: const Color(0xFF747D8C),
             size: 62,
             iconSize: 29,
-            onTap: () => _swiperController.swipeLeft(),
+            onTap: () => _deckController.swipeLeft(),
           ),
           const SizedBox(width: 36),
           _ActionButton(
@@ -511,7 +490,7 @@ class _HomePageState extends State<HomePage>
             color: _kPrimary,
             size: 72,
             iconSize: 32,
-            onTap: () => _swiperController.swipeRight(),
+            onTap: () => _deckController.swipeRight(),
             elevated: true,
           ),
         ],
@@ -520,8 +499,9 @@ class _HomePageState extends State<HomePage>
   }
 }
 
-/// Визуальный фидбек свайпа: плавный оттенок экрана и всплывающие сердечки
-/// при лайке, мягкий серо-красный оттенок при отказе. Без текстовых штампов.
+/// Минималистичный фидбек свайпа, как в современных приложениях: лёгкий
+/// оттенок экрана и одна аккуратная круглая иконка-бейдж по центру. Без
+/// «водяных знаков», летающих сердечек и текстовых штампов.
 class _SwipeFeedback extends StatelessWidget {
   const _SwipeFeedback({required this.like, required this.nope});
 
@@ -534,59 +514,49 @@ class _SwipeFeedback extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final intensity = like > nope ? like : nope;
-    if (intensity <= 0.001) return const SizedBox.shrink();
-    final color = like >= nope ? _likeColor : _nopeColor;
+    if (intensity <= 0.02) return const SizedBox.shrink();
+    final isLike = like >= nope;
+    final color = isLike ? _likeColor : _nopeColor;
 
     return Stack(
       children: [
-        // Плавная заливка фона — экран слегка меняет цвет.
+        // Едва заметная заливка фона в сторону решения.
         Opacity(
-          opacity: intensity * 0.16,
+          opacity: intensity * 0.10,
           child: Container(color: color),
         ),
-        // Всплывающие сердечки при лайке.
-        if (like > 0.02) ..._hearts(like),
-        // Крупная иконка по центру как мягкий «водяной знак».
+        // Одна чистая круглая иконка-бейдж.
         Center(
           child: Opacity(
-            opacity: intensity * 0.85,
-            child: Icon(
-              like >= nope
-                  ? Icons.favorite_rounded
-                  : Icons.close_rounded,
-              size: 84 + 36 * intensity,
-              color: color,
+            opacity: (intensity * 1.1).clamp(0.0, 1.0),
+            child: Transform.scale(
+              scale: 0.85 + 0.15 * intensity,
+              child: Container(
+                width: 88,
+                height: 88,
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: color, width: 3),
+                  boxShadow: [
+                    BoxShadow(
+                      color: color.withOpacity(0.25),
+                      blurRadius: 18,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
+                ),
+                child: Icon(
+                  isLike ? Icons.favorite_rounded : Icons.close_rounded,
+                  size: 44,
+                  color: color,
+                ),
+              ),
             ),
           ),
         ),
       ],
     );
-  }
-
-  List<Widget> _hearts(double t) {
-    // Несколько сердечек в фиксированных точках, поднимаются и проявляются.
-    const spots = [
-      [0.18, 0.72],
-      [0.50, 0.82],
-      [0.82, 0.70],
-      [0.32, 0.55],
-      [0.68, 0.58],
-    ];
-    return [
-      for (var i = 0; i < spots.length; i++)
-        Align(
-          alignment: Alignment(spots[i][0] * 2 - 1,
-              (spots[i][1] - t * 0.12) * 2 - 1),
-          child: Opacity(
-            opacity: (t * (1.0 - i * 0.12)).clamp(0.0, 1.0),
-            child: Icon(
-              Icons.favorite_rounded,
-              size: 18 + 16 * t + i * 4,
-              color: _likeColor.withOpacity(0.9),
-            ),
-          ),
-        ),
-    ];
   }
 }
 

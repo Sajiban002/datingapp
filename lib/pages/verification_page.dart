@@ -35,8 +35,7 @@ class _VerificationPageState extends State<VerificationPage> {
   dynamic _document;
   bool _sending = false;
   bool _checking = false;
-  DocumentCheckResult? _autoCheck;
-  int? _selfieFaces;
+  IdentityCheckResult? _autoCheck;
 
   String get _uid => FirebaseAuth.instance.currentUser?.uid ?? '';
 
@@ -45,7 +44,7 @@ class _VerificationPageState extends State<VerificationPage> {
     if (file != null) {
       setState(() {
         _selfie = file;
-        _selfieFaces = null;
+        _autoCheck = null;
       });
     }
   }
@@ -116,26 +115,18 @@ class _VerificationPageState extends State<VerificationPage> {
     }
     setState(() => _checking = true);
     try {
-      final me = await FirebaseFirestore.instance
-          .collection('users')
-          .doc(_uid)
-          .get();
-      final myName = (me.data()?['name'] as String?) ?? '';
-
       final docFile = _document as File;
       final selfieFile = _selfie as File;
 
-      final res = await _docCheck.checkDocument(
-        imagePath: docFile.path,
-        expectedName: myName,
+      // Проверяем по самому документу: имя считывается с паспорта, лицо
+      // ищется и на селфи, и на фото в документе. Ник аккаунта не участвует.
+      final res = await _docCheck.verifyIdentity(
+        selfiePath: selfieFile.path,
+        documentPath: docFile.path,
       );
-      final faces = await _docCheck.countFaces(selfieFile.path);
 
       if (!mounted) return;
-      setState(() {
-        _autoCheck = res;
-        _selfieFaces = faces;
-      });
+      setState(() => _autoCheck = res);
     } catch (e, st) {
       AppLogger.e('Verification', 'auto check failed', error: e, stackTrace: st);
       if (mounted) _toast('Ошибка авто-проверки: $e', isError: true);
@@ -253,9 +244,9 @@ class _VerificationPageState extends State<VerificationPage> {
           ),
           const SizedBox(height: 6),
           Text(
-            'Документ и селфи проверяются автоматически на устройстве. '
-            'Если всё совпадает — синяя галочка появится через 10 минут '
-            'без участия модератора.',
+            'Имя считывается прямо с документа, а лицо на селфи сверяется '
+            'с фото в паспорте. Если всё сходится — синяя галочка '
+            'добавляется сразу, без участия модератора.',
             style: TextStyle(
                 fontSize: 14, color: secondary, height: 1.45),
           ),
@@ -315,7 +306,7 @@ class _VerificationPageState extends State<VerificationPage> {
           const SizedBox(height: 10),
           Text(
             canSubmit
-                ? 'Авто-проверка занимает 10 минут.'
+                ? 'Результат проверки появится сразу после отправки.'
                 : 'Сначала добавь оба фото и нажми «Запустить проверку».',
             style:
                 TextStyle(fontSize: 12.5, color: secondary, height: 1.4),
@@ -345,33 +336,36 @@ class _VerificationPageState extends State<VerificationPage> {
           _selfie = null;
           _document = null;
           _autoCheck = null;
-          _selfieFaces = null;
         });
         return;
       }
 
-      final passed = _autoCheck!.passed && (_selfieFaces ?? 0) == 1;
+      final r = _autoCheck!;
       await _service.submitAutoRequest(
         userId: _uid,
         selfie: _selfie,
         document: _document,
-        autoCheckPassed: passed,
+        autoCheckPassed: r.passed,
+        verifiedName: r.extractedName,
         autoCheckData: {
-          'nameSimilarity': _autoCheck!.nameSimilarity,
-          'matchedName': _autoCheck!.matchedName,
-          'recognizedText': _autoCheck!.recognizedText.length > 1000
-              ? _autoCheck!.recognizedText.substring(0, 1000)
-              : _autoCheck!.recognizedText,
-          'faceCount': _selfieFaces ?? 0,
+          'extractedName': r.extractedName,
+          'faceSimilarity': double.parse(r.faceSimilarity.toStringAsFixed(3)),
+          'selfieFaces': r.selfieFaces,
+          'documentFaces': r.documentFaces,
+          'recognizedText': r.documentText.length > 1000
+              ? r.documentText.substring(0, 1000)
+              : r.documentText,
         },
       );
       if (!mounted) return;
-      _toast('Заявка принята. Результат через 10 минут.');
+      _toast(r.passed
+          ? 'Проверка пройдена. Синяя галочка добавлена.'
+          : 'Проверка не пройдена. ${r.reason ?? ''}'.trim(),
+          isError: !r.passed);
       setState(() {
         _selfie = null;
         _document = null;
         _autoCheck = null;
-        _selfieFaces = null;
       });
     } catch (e) {
       if (!mounted) return;
@@ -466,7 +460,6 @@ class _VerificationPageState extends State<VerificationPage> {
     final dividerColor = Theme.of(context).dividerColor;
     final secondary = scheme.onSurface.withOpacity(0.65);
     final result = _autoCheck;
-    final faces = _selfieFaces;
 
     return Container(
       padding: const EdgeInsets.all(14),
@@ -484,7 +477,7 @@ class _VerificationPageState extends State<VerificationPage> {
                   color: AppColors.brand, size: 20),
               const SizedBox(width: 8),
               Text(
-                'Авто-проверка документа',
+                'Проверка по документу',
                 style: TextStyle(
                   fontWeight: FontWeight.w600,
                   color: scheme.onSurface,
@@ -494,8 +487,8 @@ class _VerificationPageState extends State<VerificationPage> {
           ),
           const SizedBox(height: 6),
           Text(
-            'На устройстве распознаётся текст с документа и сверяется с именем '
-            'в твоём профиле. Селфи проверяется на наличие лица.',
+            'Имя считывается с самого документа, а лицо на селфи сверяется '
+            'с фото в паспорте. Имя аккаунта в проверке не участвует.',
             style: TextStyle(fontSize: 12.5, color: secondary, height: 1.4),
           ),
           const SizedBox(height: 12),
@@ -513,30 +506,42 @@ class _VerificationPageState extends State<VerificationPage> {
               label: Text(_checking ? 'Проверяем…' : 'Запустить проверку'),
             ),
           ),
-          if (result != null || faces != null) ...[
+          if (result != null) ...[
             const SizedBox(height: 12),
             Divider(color: dividerColor),
             const SizedBox(height: 10),
-            if (result != null)
-              _resultLine(
-                ok: result.matchedName,
-                title: result.matchedName
-                    ? 'Имя совпало с профилем'
-                    : 'Имя не совпало',
-                detail: 'Совпадение: ${(result.nameSimilarity * 100).round()}%',
-              ),
+            _resultLine(
+              ok: result.hasName,
+              title: result.hasName
+                  ? 'Имя с документа: ${result.extractedName}'
+                  : 'Имя на документе не распознано',
+            ),
             const SizedBox(height: 8),
-            if (faces != null)
+            _resultLine(
+              ok: result.hasSelfieFace,
+              title: result.hasSelfieFace
+                  ? 'На селфи одно лицо'
+                  : (result.selfieFaces == 0
+                      ? 'Лицо на селфи не найдено'
+                      : 'На селфи несколько лиц'),
+            ),
+            const SizedBox(height: 8),
+            _resultLine(
+              ok: result.hasDocumentFace,
+              title: result.hasDocumentFace
+                  ? 'Фото лица в документе найдено'
+                  : 'Фото лица в документе не найдено',
+            ),
+            if (result.hasSelfieFace && result.hasDocumentFace) ...[
+              const SizedBox(height: 8),
               _resultLine(
-                ok: faces == 1,
-                title: faces == 1
-                    ? 'На селфи одно лицо'
-                    : (faces == 0
-                        ? 'Лицо не найдено'
-                        : 'Несколько лиц на фото'),
-                detail: 'Лиц: $faces',
+                ok: result.faceSimilarity >=
+                    DocumentVerificationService.faceMatchHint,
+                title: 'Похожесть лиц',
+                detail: '${(result.faceSimilarity * 100).round()}%',
               ),
-            if (result != null && (result.recognizedText).isNotEmpty) ...[
+            ],
+            if (result.documentText.isNotEmpty) ...[
               const SizedBox(height: 10),
               Text(
                 'Распознанный текст:',
@@ -548,9 +553,9 @@ class _VerificationPageState extends State<VerificationPage> {
               ),
               const SizedBox(height: 4),
               Text(
-                result.recognizedText.length > 240
-                    ? '${result.recognizedText.substring(0, 240)}…'
-                    : result.recognizedText,
+                result.documentText.length > 240
+                    ? '${result.documentText.substring(0, 240)}…'
+                    : result.documentText,
                 style: TextStyle(
                   fontSize: 12,
                   color: secondary,
@@ -567,7 +572,7 @@ class _VerificationPageState extends State<VerificationPage> {
   Widget _resultLine({
     required bool ok,
     required String title,
-    required String detail,
+    String? detail,
   }) {
     final scheme = Theme.of(context).colorScheme;
     return Row(
@@ -588,13 +593,14 @@ class _VerificationPageState extends State<VerificationPage> {
             ),
           ),
         ),
-        Text(
-          detail,
-          style: TextStyle(
-            fontSize: 12,
-            color: scheme.onSurface.withOpacity(0.6),
+        if (detail != null && detail.isNotEmpty)
+          Text(
+            detail,
+            style: TextStyle(
+              fontSize: 12,
+              color: scheme.onSurface.withOpacity(0.6),
+            ),
           ),
-        ),
       ],
     );
   }

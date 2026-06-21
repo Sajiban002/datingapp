@@ -35,14 +35,25 @@ class AuthWrapper extends StatelessWidget {
   }
 }
 
-class _AuthGate extends StatelessWidget {
+class _AuthGate extends StatefulWidget {
   const _AuthGate({super.key, required this.uid});
   final String uid;
+
+  @override
+  State<_AuthGate> createState() => _AuthGateState();
+}
+
+class _AuthGateState extends State<_AuthGate> {
+  /// Кэшируем проверку администратора один раз на жизнь виджета — иначе
+  /// FutureBuilder перезапускал бы её (чтение/удаление в Firestore) на каждом
+  /// ребилде (смена темы, поворот экрана и т.п.) и вызывал мерцание при входе.
+  late final Future<bool> _adminFuture = _resolveAndCleanAdmin();
 
   /// Admin accounts have no presence in the normal app: the legacy `users/{uid}`
   /// document (if any) is wiped on every admin login so they never appear in
   /// the swipe feed, search, or chat lists. There's no toggle — admin = admin.
   Future<bool> _resolveAndCleanAdmin() async {
+    final uid = widget.uid;
     final db = FirebaseFirestore.instance;
     final adminDoc = await db.collection('admins').doc(uid).get();
     final isAdmin = adminDoc.exists;
@@ -62,7 +73,7 @@ class _AuthGate extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return FutureBuilder<bool>(
-      future: _resolveAndCleanAdmin(),
+      future: _adminFuture,
       builder: (context, adminSnap) {
         if (adminSnap.connectionState == ConnectionState.waiting) {
           return const _LoadingScreen();
@@ -71,7 +82,7 @@ class _AuthGate extends StatelessWidget {
         final isAdmin = adminSnap.data == true;
         if (isAdmin) return const AdminShell();
 
-        return _UserGate(uid: uid);
+        return _UserGate(uid: widget.uid);
       },
     );
   }

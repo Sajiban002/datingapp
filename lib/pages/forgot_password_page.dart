@@ -1,13 +1,14 @@
 import 'dart:convert';
 
 import 'package:dating_app/config/api_config.dart';
+import 'package:dating_app/theme/app_colors.dart';
 import 'package:dating_app/widgets/app_button.dart';
 import 'package:dating_app/widgets/password_requirements.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
-// Единый бренд-коралл (как в AppColors.brand) — без розового разнобоя.
-const _kPrimary = Color(0xFFF54E5E);
+// Единый бренд-акцент из темы — без дублирования hex-значений по страницам.
+const _kPrimary = AppColors.brand;
 
 enum _Step { email, code, password }
 

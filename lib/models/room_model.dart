@@ -66,8 +66,15 @@ class RoomModel {
 
   final List<String> pendingRequests;
 
-  
+
   final bool isClosed;
+
+  /// Приватная комната: вход только по паролю. Открытая (false) — вход свободный.
+  final bool isPrivate;
+
+  /// Соль и SHA-256 хэш пароля. Пароль в открытом виде нигде не хранится.
+  final String? passwordSalt;
+  final String? passwordHash;
 
   RoomModel({
     required this.id,
@@ -88,6 +95,9 @@ class RoomModel {
     this.joinMode = RoomJoinMode.open,
     this.pendingRequests = const [],
     this.isClosed = false,
+    this.isPrivate = false,
+    this.passwordSalt,
+    this.passwordHash,
   });
 
   int get occupancy => participants.length;
@@ -118,6 +128,9 @@ class RoomModel {
       pendingRequests:
           List<String>.from(data['pendingRequests'] ?? const []),
       isClosed: data['closed'] == true,
+      isPrivate: data['isPrivate'] == true,
+      passwordSalt: data['passwordSalt'] as String?,
+      passwordHash: data['passwordHash'] as String?,
     );
   }
 
@@ -140,6 +153,9 @@ class RoomModel {
       'joinMode': joinMode.name,
       'pendingRequests': pendingRequests,
       'closed': isClosed,
+      'isPrivate': isPrivate,
+      if (passwordSalt != null) 'passwordSalt': passwordSalt,
+      if (passwordHash != null) 'passwordHash': passwordHash,
     };
   }
 }

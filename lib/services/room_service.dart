@@ -1,4 +1,8 @@
+import 'dart:convert';
+import 'dart:math';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:crypto/crypto.dart';
 import 'package:dating_app/models/room_model.dart';
 import 'package:dating_app/utils/app_logger.dart';
 
@@ -10,6 +14,30 @@ class RoomService {
   static const String _col = 'rooms';
 
   final FirebaseFirestore _db;
+
+  // ── Пароли приватных комнат ───────────────────────────────────────────
+  // Пароль в открытом виде не хранится: держим случайную соль и SHA-256
+  // хэш от «соль:пароль». Проверка идёт сравнением хэшей.
+
+  static String _hashPassword(String salt, String password) =>
+      sha256.convert(utf8.encode('$salt:$password')).toString();
+
+  static String _generateSalt([int len = 16]) {
+    final r = Random.secure();
+    const chars =
+        'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+    return List.generate(len, (_) => chars[r.nextInt(chars.length)]).join();
+  }
+
+  /// Верный ли пароль для приватной комнаты. Для открытой — всегда true.
+  static bool verifyRoomPassword(RoomModel room, String password) {
+    if (!room.isPrivate) return true;
+    final salt = room.passwordSalt;
+    final hash = room.passwordHash;
+    // Приватная комната без сохранённого пароля не блокирует вход.
+    if (salt == null || hash == null) return true;
+    return _hashPassword(salt, password.trim()) == hash;
+  }
 
   Stream<List<RoomModel>> watchRooms({
     bool verifiedOnlyFilter = false,
@@ -55,8 +83,18 @@ class RoomService {
     required RoomGenderFilter genderFilter,
     required bool verifiedOnly,
     RoomJoinMode joinMode = RoomJoinMode.open,
+    bool isPrivate = false,
+    String? password,
   }) async {
     try {
+      // Для приватной комнаты с паролем считаем соль+хэш заранее.
+      String? salt;
+      String? hash;
+      final pw = password?.trim() ?? '';
+      if (isPrivate && pw.isNotEmpty) {
+        salt = _generateSalt();
+        hash = _hashPassword(salt, pw);
+      }
       final doc = await _db.collection(_col).add({
         'title': title.trim(),
         'category': category,
@@ -75,6 +113,9 @@ class RoomService {
         'theme': 'default',
         'joinMode': joinMode.name,
         'pendingRequests': const <String>[],
+        'isPrivate': isPrivate,
+        if (salt != null) 'passwordSalt': salt,
+        if (hash != null) 'passwordHash': hash,
       });
       await _sendSystemMessage(
         doc.id,
@@ -91,8 +132,13 @@ class RoomService {
   Future<JoinResult> join(RoomModel room, {
     required String userId,
     required String userName,
+    String? password,
   }) async {
     if (room.participants.contains(userId)) return JoinResult.alreadyIn;
+    // Приватная комната: сначала пароль, потом обычная логика входа.
+    if (room.isPrivate && !verifyRoomPassword(room, password ?? '')) {
+      return JoinResult.wrongPassword;
+    }
     try {
       if (room.joinMode == RoomJoinMode.approval) {
         if (room.pendingRequests.contains(userId)) {
@@ -237,6 +283,55 @@ class RoomService {
       AppLogger.e(_tag, 'reopenRoom failed', error: e, stackTrace: st);
       rethrow;
     }
+  }
+
+  /// Создатель ставит/меняет пароль: комната становится приватной.
+  Future<void> setRoomPassword({
+    required String roomId,
+    required String userId,
+    required String password,
+  }) async {
+    final pw = password.trim();
+    if (pw.length < 4) {
+      throw Exception('Пароль слишком короткий (минимум 4 символа)');
+    }
+    final roomRef = _db.collection(_col).doc(roomId);
+    final snap = await roomRef.get();
+    if (!snap.exists) return;
+    if (snap.data()?['createdBy'] != userId) {
+      throw Exception('Менять пароль может только создатель');
+    }
+    final salt = _generateSalt();
+    final hash = _hashPassword(salt, pw);
+    final wasPrivate = snap.data()?['isPrivate'] == true;
+    await roomRef.update({
+      'isPrivate': true,
+      'passwordSalt': salt,
+      'passwordHash': hash,
+    });
+    await _sendSystemMessage(
+      roomId,
+      wasPrivate ? 'Пароль комнаты изменён' : 'Комната стала приватной',
+    );
+  }
+
+  /// Создатель убирает пароль: комната снова открытая.
+  Future<void> removeRoomPassword({
+    required String roomId,
+    required String userId,
+  }) async {
+    final roomRef = _db.collection(_col).doc(roomId);
+    final snap = await roomRef.get();
+    if (!snap.exists) return;
+    if (snap.data()?['createdBy'] != userId) {
+      throw Exception('Менять пароль может только создатель');
+    }
+    await roomRef.update({
+      'isPrivate': false,
+      'passwordSalt': FieldValue.delete(),
+      'passwordHash': FieldValue.delete(),
+    });
+    await _sendSystemMessage(roomId, 'Комната снова открытая');
   }
 
   Future<void> changeTheme({
@@ -546,4 +641,6 @@ enum JoinResult {
   joined,
 
   pending,
+
+  wrongPassword,
 }

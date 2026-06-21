@@ -6,61 +6,26 @@ import 'dart:ui' show ImageFilter;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:dating_app/config/map_config.dart';
+import 'package:dating_app/models/avatar_frame.dart';
 import 'package:dating_app/models/like_request_model.dart';
 import 'package:dating_app/models/user_model.dart';
+import 'package:dating_app/pages/avatar_frame_page.dart';
 import 'package:dating_app/pages/user_info_page.dart';
 import 'package:dating_app/services/firestore_service.dart';
 import 'package:dating_app/services/location_service.dart';
 import 'package:dating_app/theme/theme_controller.dart';
+import 'package:dating_app/widgets/avatar_frame_view.dart';
 import 'package:dating_app/widgets/gender_icon.dart';
+import 'package:dating_app/widgets/profile_card.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-const _kAccent = Color(0xFFFF4D6D);      
-const _kAccentSoft = Color(0xFFFF7A8E);  
-const _kBlue = Color(0xFF3D7EFF);        
-const _kGreen = Color(0xFF22C58B);       
-const _kAmber = Color(0xFFFFB020);       
-
-enum _ToastType { like, view, match }
-
-class _ToastData {
-  const _ToastData({
-    required this.type,
-    required this.title,
-    required this.subtitle,
-    this.avatarUrl,
-  });
-
-  final _ToastType type;
-  final String title;
-  final String subtitle;
-  final String? avatarUrl;
-
-  Color get accent {
-    switch (type) {
-      case _ToastType.like:
-        return _kAccent;
-      case _ToastType.view:
-        return _kAmber;
-      case _ToastType.match:
-        return _kGreen;
-    }
-  }
-
-  IconData get icon {
-    switch (type) {
-      case _ToastType.like:
-        return Icons.favorite_rounded;
-      case _ToastType.view:
-        return Icons.visibility_rounded;
-      case _ToastType.match:
-        return Icons.bolt_rounded;
-    }
-  }
-}
+const _kAccent = Color(0xFFFF4D6D);
+const _kAccentSoft = Color(0xFFFF7A8E);
+const _kBlue = Color(0xFF3D7EFF);
+const _kGreen = Color(0xFF22C58B);
 
 class MapboxMapPage extends StatefulWidget {
   const MapboxMapPage({super.key, this.activeNotifier});
@@ -87,6 +52,9 @@ class _MapboxMapPageState extends State<MapboxMapPage>
   String? _errorMessage;
   bool _showOnMap = false;
   bool _agreedThisSession = false;
+  // Пользователь сознательно оставил трансляцию включённой, уходя с карты.
+  bool _shareWhileAway = false;
+  bool _leavePromptOpen = false;
   double? _myLat;
   double? _myLng;
   List<UserModel> _visibleUsers = [];
@@ -105,20 +73,15 @@ class _MapboxMapPageState extends State<MapboxMapPage>
   
   StreamSubscription<UserModel>? _userSub;
   StreamSubscription<List<LikeRequestModel>>? _likesSub;
-  final Set<String> _seenLikeIds = {};
-  bool _likesInitialized = false;
+  // Кто лайкнул меня — для бейджа «Лайкнул(а) вас» и инбокса лайков.
+  final Set<String> _likedMeUids = {};
+  // Накопленные входящие лайки (до 150) для инбокса «Вас лайкнули».
+  List<LikeRequestModel> _incomingLikes = [];
 
-  
   UserModel? _selectedUser;
   double? _selectedDistKm;
   late final AnimationController _sheetCtrl;
   late final AnimationController _backdropCtrl;
-
-  
-  final List<_ToastData> _toastQueue = [];
-  _ToastData? _toast;
-  late final AnimationController _toastCtrl;
-  bool _toastBusy = false;
 
   @override
   void initState() {
@@ -131,8 +94,6 @@ class _MapboxMapPageState extends State<MapboxMapPage>
         vsync: this, duration: const Duration(milliseconds: 420));
     _backdropCtrl = AnimationController(
         vsync: this, duration: const Duration(milliseconds: 280));
-    _toastCtrl = AnimationController(
-        vsync: this, duration: const Duration(milliseconds: 380));
 
     _bootstrap();
   }
@@ -141,10 +102,50 @@ class _MapboxMapPageState extends State<MapboxMapPage>
 
   void _onActiveChanged() {
     if (!mounted) return;
-    if (_isMapTabActive && _showOnMap) {
-      _startHeartbeat();
+    if (_isMapTabActive) {
+      // Вернулись на карту — возобновляем трансляцию, если она включена.
+      _shareWhileAway = false;
+      if (_showOnMap) _startHeartbeat();
     } else {
-      _stopHeartbeat(markInactive: true);
+      // Уходим с карты. Если геолокация включена — спрашиваем пользователя.
+      if (_showOnMap && !_shareWhileAway) {
+        _promptLeaveWhileSharing();
+      } else if (!_showOnMap) {
+        _stopHeartbeat(markInactive: true);
+      }
+      // Если пользователь уже выбрал «оставить» — heartbeat продолжает идти.
+    }
+  }
+
+  // Уходим со страницы карты с включённой геолокацией: предлагаем выключить.
+  Future<void> _promptLeaveWhileSharing() async {
+    if (_leavePromptOpen) return;
+    _leavePromptOpen = true;
+    final keep = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Геолокация ещё включена'),
+        content: const Text(
+            'Вы ушли с карты, но другие пользователи всё ещё могут видеть вас '
+            'рядом. Оставить трансляцию или выключить её?'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Выключить')),
+          ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Оставить')),
+        ],
+      ),
+    );
+    _leavePromptOpen = false;
+    if (!mounted) return;
+    if (keep == true) {
+      _shareWhileAway = true;
+      _startHeartbeat(); // продолжаем вещать, пока пользователь не выключит
+    } else {
+      await _stopSharing();
     }
   }
 
@@ -156,7 +157,6 @@ class _MapboxMapPageState extends State<MapboxMapPage>
     _stopHeartbeat(markInactive: true);
     _sheetCtrl.dispose();
     _backdropCtrl.dispose();
-    _toastCtrl.dispose();
     _userSub?.cancel();
     _likesSub?.cancel();
     super.dispose();
@@ -173,7 +173,7 @@ class _MapboxMapPageState extends State<MapboxMapPage>
       _stopHeartbeat(markInactive: true);
     } else if (state == AppLifecycleState.resumed &&
         _showOnMap &&
-        _isMapTabActive) {
+        (_isMapTabActive || _shareWhileAway)) {
       _startHeartbeat();
     }
   }
@@ -230,7 +230,20 @@ class _MapboxMapPageState extends State<MapboxMapPage>
           .collection('users')
           .doc(uid)
           .get();
-      _showOnMap = (doc.data()?['showOnMap'] as bool?) ?? false;
+      // Трансляция геолокации действует только в пределах текущей сессии.
+      // Не доверяем сохранённому showOnMap при входе — иначе пользователь
+      // оказывается виден на карте сразу после логина. Если флаг остался
+      // включённым с прошлой сессии (или после краша) — гасим его.
+      final persistedShare = (doc.data()?['showOnMap'] as bool?) ?? false;
+      _showOnMap = false;
+      if (persistedShare) {
+        unawaited(FirebaseFirestore.instance
+            .collection('users')
+            .doc(uid)
+            .set({'showOnMap': false, 'mapLastActiveAt': null},
+                SetOptions(merge: true))
+            .catchError((_) {}));
+      }
       final stored = doc.data()?['location'];
       if (stored is GeoPoint) {
         _myLat = stored.latitude;
@@ -254,27 +267,20 @@ class _MapboxMapPageState extends State<MapboxMapPage>
       );
 
       
+      // Входящие лайки: ведём множество «кто меня лайкнул» (для бейджа) и
+      // копим список для инбокса «Вас лайкнули» (до 150). Сами баннеры о новых
+      // лайках показывает глобальный InAppBanner с анти-спамом — здесь их не
+      // дублируем, иначе на карте было бы по два уведомления на один лайк.
       _likesSub = _firestoreService.getIncomingLikeRequestsStream(uid).listen(
         (requests) {
-          final newIds = requests.map((r) => r.id).toSet();
-          if (!_likesInitialized) {
-            _seenLikeIds.addAll(newIds);
-            _likesInitialized = true;
-            return;
-          }
-          for (final req in requests) {
-            if (!_seenLikeIds.contains(req.id)) {
-              _seenLikeIds.add(req.id);
-              _enqueueToast(_ToastData(
-                type: _ToastType.like,
-                title: req.senderName,
-                subtitle: 'отправил(-а) вам лайк',
-                avatarUrl: req.senderAvatarUrl.isNotEmpty
-                    ? req.senderAvatarUrl
-                    : null,
-              ));
-            }
-          }
+          if (!mounted) return;
+          setState(() {
+            _likedMeUids
+              ..clear()
+              ..addAll(requests.map((r) => r.senderId));
+            _incomingLikes =
+                requests.length > 150 ? requests.sublist(0, 150) : requests;
+          });
         },
         onError: (_) {},
       );
@@ -295,30 +301,42 @@ class _MapboxMapPageState extends State<MapboxMapPage>
 
   bool get _isVerified => _me?.hasVerificationBadge == true;
 
-  
-  void _enqueueToast(_ToastData data) {
-    _toastQueue.add(data);
-    if (!_toastBusy) _drainToastQueue();
-  }
-
-  Future<void> _drainToastQueue() async {
-    _toastBusy = true;
-    while (mounted && _toastQueue.isNotEmpty) {
-      final next = _toastQueue.removeAt(0);
-      setState(() => _toast = next);
-      HapticFeedback.lightImpact();
-      await _toastCtrl.forward(from: 0);
-      await Future.delayed(const Duration(milliseconds: 3200));
-      if (!mounted) break;
-      await _toastCtrl.reverse();
-      if (!mounted) break;
-      setState(() => _toast = null);
-      await Future.delayed(const Duration(milliseconds: 120));
+  // Открыть экран кастомизации рамки аватара. После сохранения сразу обновляем
+  // свою метку на карте новой рамкой.
+  Future<void> _openFrameCustomizer() async {
+    final me = _me;
+    if (me == null) return;
+    HapticFeedback.selectionClick();
+    final result = await Navigator.of(context).push<String>(
+      MaterialPageRoute(builder: (_) => AvatarFramePage(user: me)),
+    );
+    if (result != null && mounted) {
+      setState(() => _me = me.copyWith(avatarFrame: result));
     }
-    _toastBusy = false;
   }
 
-  
+  // Открыть инбокс «Вас лайкнули»: накопленные входящие лайки (до 150), можно
+  // убрать каждый или открыть мини-профиль и ответить взаимностью.
+  void _openLikesInbox() {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return;
+    HapticFeedback.selectionClick();
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => _LikesInboxSheet(
+        service: _firestoreService,
+        receiverId: uid,
+        myLat: _myLat,
+        myLng: _myLng,
+        distanceKm: _distanceKm,
+        onOpenUser: _openProfile,
+      ),
+    );
+  }
+
+
   Future<void> _openProfile(UserModel user, double distKm) async {
     HapticFeedback.selectionClick();
     setState(() {
@@ -389,6 +407,9 @@ class _MapboxMapPageState extends State<MapboxMapPage>
       await _reloadVisible();
     } catch (e) {
       if (!mounted) return;
+      // Не удалось получить геопозицию — возвращаемся к экрану включения,
+      // чтобы не показывать пустую серую карту.
+      setState(() => _agreedThisSession = false);
       final friendly = e is LocationException
           ? e.message
           : 'Не удалось включить карту. Попробуйте позже.';
@@ -737,6 +758,7 @@ class _MapboxMapPageState extends State<MapboxMapPage>
               child: _MapProfileSheet(
                 user: _selectedUser!,
                 distKm: _selectedDistKm ?? 0,
+                likedMe: _likedMeUids.contains(_selectedUser!.uid),
                 onClose: _closeProfile,
                 onOpen: () {
                   final u = _selectedUser!;
@@ -746,10 +768,16 @@ class _MapboxMapPageState extends State<MapboxMapPage>
                     MaterialPageRoute(builder: (_) => UserInfoPage(user: u)),
                   );
                 },
-                onMessage: _closeProfile,
-                onLike: () {
-                  final name = _selectedUser?.name ?? '';
+                onLike: () async {
+                  final u = _selectedUser;
+                  if (u == null) return;
+                  final myUid = FirebaseAuth.instance.currentUser?.uid;
+                  final name = u.name ?? '';
                   _closeProfile();
+                  if (myUid == null || myUid == u.uid) return;
+                  await _firestoreService.sendLikeRequest(myUid, u.uid);
+                  await _firestoreService.recordSwipe(myUid, u.uid, true);
+                  if (!mounted) return;
                   ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                     behavior: SnackBarBehavior.floating,
                     backgroundColor: _kAccent,
@@ -840,16 +868,30 @@ class _MapboxMapPageState extends State<MapboxMapPage>
           ),
         ),
 
-        
-        if (_toast != null)
+
+        if (_selectedUser == null)
           Positioned(
-            top: topCardBottom + 8,
-            left: 14,
+            top: topCardBottom + 10,
             right: 14,
-            child: _ActivityToast(data: _toast!, controller: _toastCtrl),
+            child: Column(
+              children: [
+                _MapActionButton(
+                  icon: Icons.auto_awesome_rounded,
+                  color: scheme.primary,
+                  onTap: _openFrameCustomizer,
+                ),
+                const SizedBox(height: 10),
+                _MapActionButton(
+                  icon: Icons.favorite_rounded,
+                  color: _kAccent,
+                  onTap: _openLikesInbox,
+                  badgeCount: _incomingLikes.length,
+                ),
+              ],
+            ),
           ),
 
-        
+
         if (_selectedUser == null)
           Positioned(
             right: 14,
@@ -983,7 +1025,23 @@ class _MapboxImage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bg = isDark ? const Color(0xFF0B0B10) : const Color(0xFFEFEAE0);
-    if (lat == null || lng == null) return Container(color: bg);
+    if (lat == null || lng == null) {
+      return Container(
+        color: bg,
+        child: Center(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            CircularProgressIndicator(
+                color: Theme.of(context).colorScheme.primary),
+            const SizedBox(height: 14),
+            Text('Определяем местоположение…',
+                style: TextStyle(
+                    fontSize: 13,
+                    color: (isDark ? Colors.white : Colors.black)
+                        .withOpacity(0.55))),
+          ]),
+        ),
+      );
+    }
 
     final w = width.clamp(64, 1280);
     final h = height.clamp(64, 1280);
@@ -1044,114 +1102,49 @@ class _MapboxImage extends StatelessWidget {
   }
 }
 
-class _SelfPin extends StatefulWidget {
+class _SelfPin extends StatelessWidget {
   const _SelfPin({this.me});
   final UserModel? me;
 
   @override
-  State<_SelfPin> createState() => _SelfPinState();
-}
-
-class _SelfPinState extends State<_SelfPin>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _ctrl;
-
-  @override
-  void initState() {
-    super.initState();
-    _ctrl = AnimationController(
-        vsync: this, duration: const Duration(milliseconds: 2200))
-      ..repeat();
-  }
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final photo = widget.me?.mainPhoto;
-    final initial = (widget.me?.name?.isNotEmpty == true)
-        ? widget.me!.name![0].toUpperCase()
-        : '●';
-
     return SizedBox(
-      width: 110,
-      height: 110,
+      width: 96,
+      height: 96,
       child: Stack(
         alignment: Alignment.center,
         children: [
-          
-          AnimatedBuilder(
-            animation: _ctrl,
-            builder: (_, __) {
-              final t = _ctrl.value;
-              return Stack(alignment: Alignment.center, children: [
-                _ring(t),
-                _ring((t + 0.5) % 1.0),
-              ]);
-            },
-          ),
-          
+          // Мягкий ореол «это вы».
           Container(
-            width: 58,
-            height: 58,
+            width: 92,
+            height: 92,
             decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: Colors.white,
-              border: Border.all(color: _kAccent, width: 3),
-              boxShadow: [
-                BoxShadow(
-                  color: _kAccent.withOpacity(0.45),
-                  blurRadius: 18,
-                  spreadRadius: 1,
-                ),
-              ],
+              color: _kAccent.withOpacity(0.10),
             ),
-            child: ClipOval(
-              child: photo != null
-                  ? Image.network(photo,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => _buildInitial(initial))
-                  : _buildInitial(initial),
+          ),
+          Container(
+            width: 74,
+            height: 74,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: _kAccent.withOpacity(0.12),
             ),
+          ),
+          // Аватар в выбранной рамке — своя метка анимируется.
+          AvatarFrameView(
+            frameId: me?.avatarFrame ?? 'none',
+            size: 64,
+            imageUrl: me?.mainPhoto,
+            initial: me?.name,
           ),
         ],
       ),
     );
   }
-
-  Widget _ring(double t) {
-    final size = 58 + t * 50;
-    final opacity = (1 - t).clamp(0.0, 1.0);
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        border: Border.all(
-          color: _kAccent.withOpacity(opacity * 0.55),
-          width: 2,
-        ),
-      ),
-    );
-  }
-
-  Widget _buildInitial(String initial) => Container(
-        color: _kAccentSoft,
-        child: Center(
-          child: Text(initial,
-              style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 22,
-                  fontWeight: FontWeight.w800)),
-        ),
-      );
 }
 
-class _UserMapPin extends StatefulWidget {
+class _UserMapPin extends StatelessWidget {
   const _UserMapPin({
     required this.user,
     required this.distKm,
@@ -1162,132 +1155,84 @@ class _UserMapPin extends StatefulWidget {
   final double distKm;
   final VoidCallback onTap;
 
-  @override
-  State<_UserMapPin> createState() => _UserMapPinState();
-}
-
-class _UserMapPinState extends State<_UserMapPin>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _ctrl;
-  bool _pressed = false;
-
-  @override
-  void initState() {
-    super.initState();
-    final delay = Duration(
-        milliseconds:
-            (math.Random(widget.user.uid.hashCode).nextDouble() * 1400)
-                .toInt());
-    _ctrl = AnimationController(
-        vsync: this, duration: const Duration(milliseconds: 2200));
-    Future.delayed(delay, () {
-      if (mounted) _ctrl.repeat();
-    });
-  }
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
   String get _distLabel =>
-      widget.distKm < 1 ? '<1 км' : '${widget.distKm.toStringAsFixed(1)} км';
+      distKm < 1 ? '<1 км' : '${distKm.toStringAsFixed(1)} км';
 
   @override
   Widget build(BuildContext context) {
-    final photo = widget.user.mainPhoto;
-    final initial = (widget.user.name?.isNotEmpty == true)
-        ? widget.user.name![0].toUpperCase()
+    final photo = user.mainPhoto;
+    final initial = (user.name?.isNotEmpty == true)
+        ? user.name![0].toUpperCase()
         : '?';
+    // Кольцо-подсказка по рамке: у обладателей платной рамки — её цвет.
+    // Полная анимация рамки играет в мини-профиле, а не на карте (плавность).
+    final frame = AvatarFrame.byId(user.avatarFrame);
+    final framed = frame.kind != AvatarFrameKind.none;
+    final ringColor = framed ? frame.colors.first : Colors.white;
 
     return GestureDetector(
-      onTapDown: (_) => setState(() => _pressed = true),
-      onTapCancel: () => setState(() => _pressed = false),
-      onTapUp: (_) => setState(() => _pressed = false),
-      onTap: widget.onTap,
-      child: AnimatedScale(
-        scale: _pressed ? 0.92 : 1.0,
-        duration: const Duration(milliseconds: 140),
-        curve: Curves.easeOut,
-        child: SizedBox(
-          width: 56,
-          height: 72,
-          child: Stack(
-            clipBehavior: Clip.none,
-            alignment: Alignment.topCenter,
-            children: [
-              
-              AnimatedBuilder(
-                animation: _ctrl,
-                builder: (_, __) {
-                  final t = _ctrl.value;
-                  final size = 50 + t * 26;
-                  final opacity = (1 - t).clamp(0.0, 1.0) * 0.55;
-                  return Container(
-                    width: size,
-                    height: size,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: _kAccent.withOpacity(opacity),
-                        width: 2,
-                      ),
-                    ),
-                  );
-                },
-              ),
-              
-              Container(
-                width: 50,
-                height: 50,
-                margin: const EdgeInsets.all(3),
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: _kAccentSoft,
-                  border: Border.all(color: Colors.white, width: 2.5),
-                  boxShadow: [
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: SizedBox(
+        width: 56,
+        height: 72,
+        child: Stack(
+          clipBehavior: Clip.none,
+          alignment: Alignment.topCenter,
+          children: [
+            Container(
+              width: 50,
+              height: 50,
+              margin: const EdgeInsets.all(3),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: _kAccentSoft,
+                border: Border.all(
+                    color: ringColor, width: framed ? 3 : 2.5),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withOpacity(0.30),
+                    blurRadius: 10,
+                    offset: const Offset(0, 4),
+                  ),
+                  if (framed)
                     BoxShadow(
-                      color: Colors.black.withOpacity(0.30),
-                      blurRadius: 10,
-                      offset: const Offset(0, 4),
+                      color: ringColor.withOpacity(0.55),
+                      blurRadius: 9,
                     ),
-                  ],
-                ),
-                child: ClipOval(
-                  child: photo != null
-                      ? Image.network(photo,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) =>
-                              _buildInitial(initial))
-                      : _buildInitial(initial),
-                ),
+                ],
               ),
-              
-              Positioned(
-                bottom: 0,
-                left: 0,
-                right: 0,
-                child: Center(
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 7, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withOpacity(0.72),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Text(
-                      _distLabel,
-                      style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 9.5,
-                          fontWeight: FontWeight.w700),
-                    ),
+              child: ClipOval(
+                child: photo != null
+                    ? Image.network(photo,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => _buildInitial(initial))
+                    : _buildInitial(initial),
+              ),
+            ),
+            Positioned(
+              bottom: 0,
+              left: 0,
+              right: 0,
+              child: Center(
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withOpacity(0.72),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    _distLabel,
+                    style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w700),
                   ),
                 ),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -1309,16 +1254,16 @@ class _MapProfileSheet extends StatelessWidget {
   const _MapProfileSheet({
     required this.user,
     required this.distKm,
+    required this.likedMe,
     required this.onClose,
-    required this.onMessage,
     required this.onLike,
     required this.onOpen,
   });
 
   final UserModel user;
   final double distKm;
+  final bool likedMe;
   final VoidCallback onClose;
-  final VoidCallback onMessage;
   final VoidCallback onLike;
   final VoidCallback onOpen;
 
@@ -1359,162 +1304,159 @@ class _MapProfileSheet extends StatelessWidget {
             ),
           ),
           
+          // Шапка: аватар в рамке + имя/бейджи и кнопка закрытия.
           Padding(
-            padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(22),
-              child: Stack(children: [
-                SizedBox(
-                  height: 230,
-                  width: double.infinity,
-                  child: photo != null
-                      ? Image.network(photo,
-                          fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) =>
-                              _defaultPhoto(scheme))
-                      : _defaultPhoto(scheme),
-                ),
-                // Тап по фото — открыть полный профиль.
-                Positioned.fill(
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: onOpen,
+            padding: const EdgeInsets.fromLTRB(16, 8, 12, 4),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                GestureDetector(
+                  onTap: onOpen,
+                  child: AvatarFrameView(
+                    frameId: user.avatarFrame,
+                    size: 88,
+                    imageUrl: photo,
+                    initial: user.name,
                   ),
                 ),
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: [
-                            Colors.transparent,
-                            Colors.black.withOpacity(0.75)
-                          ],
-                          stops: const [0.45, 1.0],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                
-                Positioned(
-                  left: 16,
-                  right: 16,
-                  bottom: 14,
-                  child: Column(
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
-                            crossAxisAlignment: CrossAxisAlignment.center,
-                            children: [
-                              Flexible(
-                                child: Text(user.nameAndAge,
-                                    style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 24,
-                                        fontWeight: FontWeight.w800,
-                                        letterSpacing: -0.5)),
-                              ),
-                              const SizedBox(width: 6),
-                              GenderIcon(
-                                  gender: user.gender,
-                                  size: 20,
-                                  onDark: true),
-                              if (user.hasVerificationBadge) ...[
-                                const SizedBox(width: 4),
-                                const Icon(Icons.verified_rounded,
-                                    color: Colors.white, size: 18),
-                              ],
-                            ]),
-                        const SizedBox(height: 8),
                         Row(children: [
+                          Flexible(
+                            child: Text(
+                              user.nameAndAge,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: scheme.onSurface,
+                                fontSize: 22,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: -0.4,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          GenderIcon(
+                            gender: user.gender,
+                            size: 19,
+                            onDark:
+                                Theme.of(context).brightness == Brightness.dark,
+                          ),
+                          if (user.hasVerificationBadge) ...[
+                            const SizedBox(width: 4),
+                            const Icon(Icons.verified_rounded,
+                                color: Color(0xFF4FC3F7), size: 18),
+                          ],
+                          if (user.isPro) ...[
+                            const SizedBox(width: 6),
+                            _tierBadge('PRO', const Color(0xFFFFC042)),
+                          ] else if (user.isPlus) ...[
+                            const SizedBox(width: 6),
+                            _tierBadge('PLUS', const Color(0xFF8E7BFF)),
+                          ],
+                        ]),
+                        const SizedBox(height: 8),
+                        Wrap(spacing: 6, runSpacing: 6, children: [
                           _badge(_distLabel, _kAccent,
                               Icons.location_on_rounded),
+                          if (likedMe)
+                            _badge('Лайкнул(а) вас', _kGreen,
+                                Icons.favorite_rounded),
                         ]),
-                      ]),
-                ),
-                
-                Positioned(
-                  top: 10,
-                  right: 10,
-                  child: GestureDetector(
-                    onTap: onClose,
-                    child: Container(
-                      width: 34,
-                      height: 34,
-                      decoration: BoxDecoration(
-                          color: Colors.black.withOpacity(0.55),
-                          shape: BoxShape.circle),
-                      child: const Icon(Icons.close_rounded,
-                          color: Colors.white, size: 18),
+                      ],
                     ),
                   ),
                 ),
-              ]),
+                const SizedBox(width: 6),
+                GestureDetector(
+                  onTap: onClose,
+                  child: Container(
+                    width: 32,
+                    height: 32,
+                    decoration: BoxDecoration(
+                      color: scheme.onSurface.withOpacity(0.08),
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(Icons.close_rounded,
+                        color: scheme.onSurface.withOpacity(0.7), size: 18),
+                  ),
+                ),
+              ],
             ),
           ),
 
           
           Padding(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
-            child: Column(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+            child: SizedBox(
+              height: 190,
+              child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (user.city != null && user.city!.isNotEmpty)
-                    Row(children: [
-                      Icon(Icons.location_city_rounded,
-                          size: 15,
-                          color: scheme.onSurface.withOpacity(0.5)),
-                      const SizedBox(width: 5),
-                      Text(user.city!,
-                          style: TextStyle(
-                              fontSize: 13,
-                              color: scheme.onSurface.withOpacity(0.65))),
-                    ]),
-                  if (user.about != null && user.about!.isNotEmpty) ...[
-                    const SizedBox(height: 10),
-                    Text(user.about!,
-                        maxLines: 4,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                            fontSize: 14,
-                            color: scheme.onSurface.withOpacity(0.85),
-                            height: 1.45)),
-                  ],
-                  const SizedBox(height: 16),
-                  Row(children: [
-                    Expanded(
-                      child: _SheetButton(
-                          icon: Icons.chat_bubble_rounded,
-                          label: 'Написать',
-                          color: _kBlue,
-                          onTap: onMessage),
+                  // Музыка слева-снизу.
+                  Expanded(
+                    child: _MapMusicColumn(
+                        albums: user.favoriteAlbums ?? const []),
+                  ),
+                  const SizedBox(width: 12),
+                  // Статичная мини-карточка справа — как в свайпе.
+                  AspectRatio(
+                    aspectRatio: 3 / 4,
+                    child: ProfileCard(
+                      user: user,
+                      enableTap: false,
+                      // Музыка уже показана в колонке слева — на мини-карточке
+                      // не дублируем.
+                      showMusic: false,
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _SheetButton(
-                          icon: Icons.favorite_rounded,
-                          label: 'Лайк',
-                          color: _kAccent,
-                          onTap: onLike,
-                          gradient: const [_kAccent, _kAccentSoft]),
-                    ),
-                  ]),
-                  const SizedBox(height: 4),
-                ]),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
+            child: Row(children: [
+              Expanded(
+                child: _SheetButton(
+                    icon: Icons.person_rounded,
+                    label: 'Профиль',
+                    color: _kBlue,
+                    onTap: onOpen),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _SheetButton(
+                    icon: Icons.favorite_rounded,
+                    label: 'Кинуть сердечко',
+                    color: _kAccent,
+                    onTap: onLike,
+                    gradient: const [_kAccent, _kAccentSoft]),
+              ),
+            ]),
           ),
         ],
       ),
     );
   }
 
-  Widget _defaultPhoto(ColorScheme scheme) => Container(
-        color: scheme.surfaceVariant,
-        child: Center(
-            child: Icon(Icons.person_rounded,
-                size: 72, color: scheme.onSurface.withOpacity(0.3))),
+  Widget _tierBadge(String label, Color color) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        decoration: BoxDecoration(
+          color: color,
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Text(label,
+            style: const TextStyle(
+                color: Colors.white,
+                fontSize: 9,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.5)),
       );
 
   Widget _badge(String label, Color color, IconData icon) => Container(
@@ -1533,6 +1475,111 @@ class _MapProfileSheet extends StatelessWidget {
                   fontWeight: FontWeight.w800)),
         ]),
       );
+}
+
+/// Колонка «Музыка» в мини-профиле на карте: до трёх любимых альбомов с
+/// обложками. Если музыки нет — аккуратная заглушка.
+class _MapMusicColumn extends StatelessWidget {
+  const _MapMusicColumn({required this.albums});
+  final List<FavoriteAlbum> albums;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    if (albums.isEmpty) {
+      return Container(
+        decoration: BoxDecoration(
+          color: scheme.surfaceVariant.withOpacity(0.5),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        alignment: Alignment.center,
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.library_music_outlined,
+                size: 26, color: scheme.onSurface.withOpacity(0.4)),
+            const SizedBox(height: 6),
+            Text('Музыка не указана',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                    fontSize: 11.5, color: scheme.onSurface.withOpacity(0.5))),
+          ],
+        ),
+      );
+    }
+    final shown = albums.take(3).toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(children: [
+          Icon(Icons.library_music_rounded,
+              size: 14, color: scheme.onSurface.withOpacity(0.6)),
+          const SizedBox(width: 5),
+          Text('Музыка',
+              style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: scheme.onSurface.withOpacity(0.7))),
+        ]),
+        const SizedBox(height: 8),
+        for (var i = 0; i < shown.length; i++) ...[
+          if (i > 0) const SizedBox(height: 8),
+          Expanded(child: _MiniAlbumTile(album: shown[i])),
+        ],
+      ],
+    );
+  }
+}
+
+class _MiniAlbumTile extends StatelessWidget {
+  const _MiniAlbumTile({required this.album});
+  final FavoriteAlbum album;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final hasArt = album.imageUrl != null && album.imageUrl!.isNotEmpty;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(10),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (hasArt)
+            Image.network(album.imageUrl!,
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) =>
+                    Container(color: scheme.surfaceVariant))
+          else
+            Container(color: scheme.surfaceVariant),
+          const Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Colors.transparent, Color(0x99000000)],
+                  stops: [0.4, 1.0],
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            left: 8,
+            right: 8,
+            bottom: 6,
+            child: Text(album.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600)),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _SheetButton extends StatelessWidget {
@@ -1593,143 +1640,253 @@ class _SheetButton extends StatelessWidget {
   }
 }
 
-class _ActivityToast extends StatelessWidget {
-  const _ActivityToast({required this.data, required this.controller});
-  final _ToastData data;
-  final AnimationController controller;
+
+/// Круглая кнопка-действие на карте (рамка/лайки) с опциональным счётчиком.
+class _MapActionButton extends StatelessWidget {
+  const _MapActionButton({
+    required this.icon,
+    required this.color,
+    required this.onTap,
+    this.badgeCount = 0,
+  });
+
+  final IconData icon;
+  final Color color;
+  final VoidCallback onTap;
+  final int badgeCount;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bg = isDark ? scheme.surface : Colors.white;
-
-    return AnimatedBuilder(
-      animation: controller,
-      builder: (_, __) {
-        final v = controller.value.clamp(0.0, 1.0).toDouble();
-        final t = Curves.easeOutBack.transform(v);
-        return Transform.translate(
-          offset: Offset(0, -30 * (1 - t)),
-          child: Opacity(
-            opacity: v,
-            child: Transform.scale(
-              scale: 0.94 + 0.06 * t,
-              alignment: Alignment.topCenter,
-              child: _buildCard(bg, scheme),
+    final bg = isDark ? scheme.surface.withOpacity(0.94) : Colors.white;
+    return GestureDetector(
+      onTap: onTap,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Container(
+            width: 46,
+            height: 46,
+            decoration: BoxDecoration(
+              color: bg,
+              shape: BoxShape.circle,
+              border:
+                  Border.all(color: scheme.outlineVariant.withOpacity(0.5)),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withOpacity(0.12),
+                  blurRadius: 12,
+                  offset: const Offset(0, 4),
+                ),
+              ],
             ),
+            child: Icon(icon, color: color, size: 22),
+          ),
+          if (badgeCount > 0)
+            Positioned(
+              right: -3,
+              top: -3,
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                constraints: const BoxConstraints(minWidth: 18),
+                decoration: BoxDecoration(
+                  color: _kAccent,
+                  borderRadius: BorderRadius.circular(9),
+                  border: Border.all(color: bg, width: 1.5),
+                ),
+                child: Text(
+                  badgeCount > 99 ? '99+' : '$badgeCount',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Инбокс «Вас лайкнули»: накопленные входящие лайки (до 150). Каждый можно
+/// убрать (свайп-заявка удаляется) или открыть мини-профиль и ответить
+/// взаимностью. Список живой — обновляется через тот же поток лайков.
+class _LikesInboxSheet extends StatefulWidget {
+  const _LikesInboxSheet({
+    required this.service,
+    required this.receiverId,
+    required this.myLat,
+    required this.myLng,
+    required this.distanceKm,
+    required this.onOpenUser,
+  });
+
+  final FirestoreService service;
+  final String receiverId;
+  final double? myLat;
+  final double? myLng;
+  final double Function(double, double, double, double) distanceKm;
+  final void Function(UserModel user, double distKm) onOpenUser;
+
+  @override
+  State<_LikesInboxSheet> createState() => _LikesInboxSheetState();
+}
+
+class _LikesInboxSheetState extends State<_LikesInboxSheet> {
+  bool _opening = false;
+
+  Future<void> _openUser(String senderId) async {
+    if (_opening) return;
+    _opening = true;
+    final user = await widget.service.getUserProfile(senderId);
+    final lat = widget.myLat;
+    final lng = widget.myLng;
+    final loc = user?.location;
+    double dist = 0;
+    if (user != null && lat != null && lng != null && loc != null) {
+      dist = widget.distanceKm(lat, lng, loc.latitude, loc.longitude);
+    }
+    if (!mounted) return;
+    _opening = false;
+    if (user == null) return;
+    Navigator.of(context).pop();
+    widget.onOpenUser(user, dist);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return DraggableScrollableSheet(
+      initialChildSize: 0.62,
+      minChildSize: 0.4,
+      maxChildSize: 0.92,
+      expand: false,
+      builder: (context, scrollController) {
+        return Container(
+          decoration: BoxDecoration(
+            color: scheme.surface,
+            borderRadius:
+                const BorderRadius.vertical(top: Radius.circular(26)),
+          ),
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 10, bottom: 6),
+                child: Container(
+                  width: 38,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: scheme.onSurface.withOpacity(0.18),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 4, 14, 8),
+                child: Row(
+                  children: [
+                    const Icon(Icons.favorite_rounded,
+                        color: _kAccent, size: 20),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Вас лайкнули',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                        color: scheme.onSurface,
+                      ),
+                    ),
+                    const Spacer(),
+                    GestureDetector(
+                      onTap: () => Navigator.of(context).pop(),
+                      child: Container(
+                        width: 30,
+                        height: 30,
+                        decoration: BoxDecoration(
+                          color: scheme.onSurface.withOpacity(0.08),
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(Icons.close_rounded,
+                            size: 17,
+                            color: scheme.onSurface.withOpacity(0.7)),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: StreamBuilder<List<LikeRequestModel>>(
+                  stream:
+                      widget.service.getIncomingLikeRequestsStream(widget.receiverId),
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState == ConnectionState.waiting) {
+                      return const Center(child: CircularProgressIndicator());
+                    }
+                    final all = snapshot.data ?? const <LikeRequestModel>[];
+                    final likes =
+                        all.length > 150 ? all.sublist(0, 150) : all;
+                    if (likes.isEmpty) return _empty(scheme);
+                    return ListView.separated(
+                      controller: scrollController,
+                      padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
+                      itemCount: likes.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: 8),
+                      itemBuilder: (context, i) => _LikeRow(
+                        request: likes[i],
+                        onOpen: () => _openUser(likes[i].senderId),
+                        onRemove: () =>
+                            widget.service.declineLikeRequest(likes[i].id),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
           ),
         );
       },
     );
   }
 
-  Widget _buildCard(Color bg, ColorScheme scheme) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(18),
-      child: Container(
-        decoration: BoxDecoration(
-          color: bg,
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.20),
-              blurRadius: 22,
-              offset: const Offset(0, 8),
-            ),
-          ],
-        ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+  Widget _empty(ColorScheme scheme) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            
             Container(
-              width: 4,
+              width: 64,
+              height: 64,
               decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [data.accent, data.accent.withOpacity(0.4)],
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                ),
+                color: _kAccent.withOpacity(0.10),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(Icons.favorite_border_rounded,
+                  color: _kAccent, size: 30),
+            ),
+            const SizedBox(height: 14),
+            Text(
+              'Пока никто не лайкнул',
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                color: scheme.onSurface,
               ),
             ),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-                child: Row(children: [
-                  
-                  Stack(
-                    alignment: Alignment.bottomRight,
-                    children: [
-                      ClipOval(
-                        child: data.avatarUrl != null
-                            ? Image.network(
-                                data.avatarUrl!,
-                                width: 48,
-                                height: 48,
-                                fit: BoxFit.cover,
-                                errorBuilder: (_, __, ___) => Container(
-                                  width: 48,
-                                  height: 48,
-                                  color: scheme.surfaceVariant,
-                                  child: Icon(Icons.person_rounded,
-                                      size: 24,
-                                      color: scheme.onSurface.withOpacity(0.4)),
-                                ),
-                              )
-                            : Container(
-                                width: 48,
-                                height: 48,
-                                color: scheme.surfaceVariant,
-                                child: Icon(Icons.person_rounded,
-                                    size: 24,
-                                    color: scheme.onSurface.withOpacity(0.4)),
-                              ),
-                      ),
-                      Container(
-                        width: 18,
-                        height: 18,
-                        decoration: BoxDecoration(
-                          color: data.accent,
-                          shape: BoxShape.circle,
-                          border: Border.all(color: bg, width: 2),
-                        ),
-                        child:
-                            Icon(data.icon, size: 10, color: Colors.white),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          data.title,
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            color: scheme.onSurface,
-                            height: 1.2,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          data.subtitle,
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            color: scheme.onSurface.withOpacity(0.6),
-                            height: 1.2,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
-                    ),
-                  ),
-                ]),
+            const SizedBox(height: 6),
+            Text(
+              'Лайки от других людей появятся здесь — до 150 сразу.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 13,
+                height: 1.4,
+                color: scheme.onSurface.withOpacity(0.6),
               ),
             ),
           ],
@@ -1737,6 +1894,101 @@ class _ActivityToast extends StatelessWidget {
       ),
     );
   }
+}
+
+class _LikeRow extends StatelessWidget {
+  const _LikeRow({
+    required this.request,
+    required this.onOpen,
+    required this.onRemove,
+  });
+
+  final LikeRequestModel request;
+  final VoidCallback onOpen;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final avatar = request.senderAvatarUrl;
+    return Material(
+      color: scheme.surfaceVariant.withOpacity(0.30),
+      borderRadius: BorderRadius.circular(16),
+      child: InkWell(
+        onTap: onOpen,
+        borderRadius: BorderRadius.circular(16),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          child: Row(
+            children: [
+              Container(
+                width: 52,
+                height: 52,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: scheme.surfaceVariant,
+                  border:
+                      Border.all(color: _kAccent.withOpacity(0.5), width: 2),
+                ),
+                child: ClipOval(
+                  child: avatar.isNotEmpty
+                      ? Image.network(avatar,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) => _ph(scheme))
+                      : _ph(scheme),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      request.senderName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: scheme.onSurface,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Лайкнул(а) вас — откройте профиль',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: scheme.onSurface.withOpacity(0.6),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              GestureDetector(
+                onTap: onRemove,
+                child: Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: scheme.onSurface.withOpacity(0.06),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(Icons.close_rounded,
+                      size: 18, color: scheme.onSurface.withOpacity(0.55)),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _ph(ColorScheme scheme) => Icon(Icons.person_rounded,
+      color: scheme.onSurface.withOpacity(0.4), size: 26);
 }
 
 class _GlassCard extends StatelessWidget {

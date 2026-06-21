@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:http/http.dart' as http;
@@ -7,30 +8,55 @@ import 'package:http/http.dart' as http;
 import 'package:dating_app/config/vision_config.dart';
 import 'package:dating_app/utils/app_logger.dart';
 
-/// Результат авто-проверки документа.
-class DocumentCheckResult {
-  DocumentCheckResult({
-    required this.recognizedText,
-    required this.matchedName,
-    required this.nameSimilarity,
-    required this.faceCount,
+/// Результат биометрической проверки личности по документу.
+///
+/// Проверка больше НЕ опирается на ник/имя аккаунта. Источник истины —
+/// сам паспорт: имя считывается с документа, лицо ищется и на селфи, и на
+/// фото в документе, а их геометрия сравнивается между собой.
+class IdentityCheckResult {
+  IdentityCheckResult({
+    required this.extractedName,
+    required this.documentText,
+    required this.selfieFaces,
+    required this.documentFaces,
+    required this.faceSimilarity,
     required this.passed,
     this.reason,
   });
 
-  final String recognizedText;
-  final bool matchedName;
-  final double nameSimilarity;
-  final int faceCount;
+  /// Имя, считанное из документа (паспорт/удостоверение). null — не нашли.
+  final String? extractedName;
+
+  /// Весь распознанный текст документа (для лога/модератора).
+  final String documentText;
+
+  /// Сколько лиц нашли на селфи (норма — ровно одно).
+  final int selfieFaces;
+
+  /// Сколько лиц нашли на документе (норма — есть фото лица).
+  final int documentFaces;
+
+  /// 0..1 — насколько геометрия лица на селфи близка к фото в документе.
+  /// Это не настоящая биометрия, а нормированное сравнение пропорций лица,
+  /// поэтому используется как мягкая подсказка, а не жёсткий барьер.
+  final double faceSimilarity;
+
+  /// Итоговый вердикт авто-проверки (мягкий режим).
   final bool passed;
+
+  /// Причина отказа, если [passed] == false.
   final String? reason;
+
+  bool get hasSelfieFace => selfieFaces == 1;
+  bool get hasDocumentFace => documentFaces >= 1;
+  bool get hasName => (extractedName ?? '').trim().isNotEmpty;
 }
 
 /// Сервис верификации документов на базе Google Cloud Vision.
 ///
-/// Раньше использовался on-device ML Kit; теперь распознавание текста (OCR)
-/// и обнаружение лиц выполняются облачным Cloud Vision API — это точнее и
-/// работает на всех платформах. Ключ задаётся в [VisionConfig].
+/// Распознавание текста (OCR) и обнаружение лиц выполняются облачным
+/// Cloud Vision API — это точнее on-device ML Kit и работает на всех
+/// платформах. Ключ задаётся в [VisionConfig].
 class DocumentVerificationService {
   DocumentVerificationService._internal();
 
@@ -39,7 +65,9 @@ class DocumentVerificationService {
   factory DocumentVerificationService() => _instance;
 
   static const _tag = 'DocVerify';
-  static const double _matchThreshold = 0.65;
+
+  /// Порог «похожести» лиц только для подсказки в UI (мягкий режим — не блокирует).
+  static const double faceMatchHint = 0.62;
 
   Future<void> dispose() async {}
 
@@ -58,59 +86,73 @@ class DocumentVerificationService {
     }
   }
 
-  /// Распознаёт текст документа и сверяет имя с профилем.
-  Future<DocumentCheckResult> checkDocument({
-    required String imagePath,
-    required String expectedName,
+  /// Полная проверка личности: селфи + документ.
+  ///
+  /// Шаги:
+  ///   1. OCR документа → считываем имя владельца (MRZ → подписи полей → запас).
+  ///   2. Ищем лицо на документе (фото в паспорте) и на селфи.
+  ///   3. Сравниваем геометрию лиц между собой (подсказка о совпадении).
+  ///
+  /// Имя аккаунта в проверке НЕ участвует.
+  Future<IdentityCheckResult> verifyIdentity({
+    required String selfiePath,
+    required String documentPath,
   }) async {
     if (!VisionConfig.isConfigured) {
       return _fail('Cloud Vision API не настроен (нет ключа).');
     }
     try {
-      final annotations = await _annotate(
-        imagePath,
-        features: const [
-          {'type': 'DOCUMENT_TEXT_DETECTION'},
-        ],
-      );
-      if (annotations == null) {
+      // Документ: текст + лицо одним запросом. Селфи: только лицо.
+      final docAnn = await _annotate(documentPath, features: const [
+        {'type': 'DOCUMENT_TEXT_DETECTION'},
+        {'type': 'FACE_DETECTION', 'maxResults': 5},
+      ]);
+      final selfieAnn = await _annotate(selfiePath, features: const [
+        {'type': 'FACE_DETECTION', 'maxResults': 5},
+      ]);
+      if (docAnn == null || selfieAnn == null) {
         return _fail('Не удалось получить ответ от Cloud Vision.');
       }
 
-      final raw = _extractText(annotations);
-      final sim = _bestNameSimilarity(raw, expectedName);
-      final matched = sim >= _matchThreshold;
+      final text = _extractText(docAnn);
+      final name = _extractName(text);
+      final docFaces = (docAnn['faceAnnotations'] as List?) ?? const [];
+      final selfieFaces = (selfieAnn['faceAnnotations'] as List?) ?? const [];
 
-      return DocumentCheckResult(
-        recognizedText: raw,
-        matchedName: matched,
-        nameSimilarity: sim,
-        faceCount: 0,
-        passed: matched,
-        reason: matched ? null : 'Имя на документе не совпало с профилем.',
+      final similarity = (docFaces.isNotEmpty && selfieFaces.isNotEmpty)
+          ? _faceSimilarity(selfieFaces.first, docFaces.first)
+          : 0.0;
+
+      // Мягкий режим: достаточно одного лица на селфи, лица в документе и
+      // считанного имени. Похожесть лиц — подсказка, не жёсткий барьер.
+      final selfieOk = selfieFaces.length == 1;
+      final docFaceOk = docFaces.isNotEmpty;
+      final nameOk = (name ?? '').trim().isNotEmpty;
+      final passed = selfieOk && docFaceOk && nameOk;
+
+      String? reason;
+      if (!selfieOk) {
+        reason = selfieFaces.isEmpty
+            ? 'На селфи не найдено лицо.'
+            : 'На селфи несколько лиц — нужно одно.';
+      } else if (!docFaceOk) {
+        reason = 'На документе не найдено фото лица.';
+      } else if (!nameOk) {
+        reason = 'Не удалось считать имя с документа. Сфотографируйте чётче.';
+      }
+
+      return IdentityCheckResult(
+        extractedName: name,
+        documentText: text,
+        selfieFaces: selfieFaces.length,
+        documentFaces: docFaces.length,
+        faceSimilarity: similarity,
+        passed: passed,
+        reason: reason,
       );
     } catch (e, st) {
-      AppLogger.e(_tag, 'doc check failed', error: e, stackTrace: st);
+      AppLogger.e(_tag, 'identity check failed', error: e, stackTrace: st);
       return _fail('Ошибка распознавания: $e');
-    }
-  }
-
-  /// Считает количество лиц на изображении.
-  Future<int> countFaces(String imagePath) async {
-    if (!VisionConfig.isConfigured) return 0;
-    try {
-      final annotations = await _annotate(
-        imagePath,
-        features: const [
-          {'type': 'FACE_DETECTION', 'maxResults': 10},
-        ],
-      );
-      if (annotations == null) return 0;
-      final faces = annotations['faceAnnotations'] as List?;
-      return faces?.length ?? 0;
-    } catch (e) {
-      AppLogger.w(_tag, 'face detect failed: $e');
-      return 0;
     }
   }
 
@@ -170,74 +212,190 @@ class DocumentVerificationService {
     return '';
   }
 
-  DocumentCheckResult _fail(String reason) => DocumentCheckResult(
-        recognizedText: '',
-        matchedName: false,
-        nameSimilarity: 0.0,
-        faceCount: 0,
+  IdentityCheckResult _fail(String reason) => IdentityCheckResult(
+        extractedName: null,
+        documentText: '',
+        selfieFaces: 0,
+        documentFaces: 0,
+        faceSimilarity: 0.0,
         passed: false,
         reason: reason,
       );
 
-  // ── Сравнение имён ────────────────────────────────────────────────────
+  // ── Извлечение имени из документа ─────────────────────────────────────
 
-  double _bestNameSimilarity(String recognized, String expected) {
-    final cleanExpected = _normalize(expected);
-    if (cleanExpected.isEmpty) return 0.0;
-    final tokens = _tokenize(recognized);
-    if (tokens.isEmpty) return 0.0;
+  /// Извлекает ФИО из распознанного текста паспорта/удостоверения.
+  /// Стратегия: 1) машиночитаемая зона (MRZ), 2) подписи полей, 3) запасной
+  /// эвристический разбор по «именным» строкам.
+  String? _extractName(String raw) {
+    if (raw.trim().isEmpty) return null;
+    final lines = raw
+        .split(RegExp(r'[\r\n]+'))
+        .map((l) => l.trim())
+        .where((l) => l.isNotEmpty)
+        .toList();
 
-    double best = 0.0;
-    for (final w in tokens) {
-      final s = _ratio(w, cleanExpected);
-      if (s > best) best = s;
-    }
-    for (var i = 0; i < tokens.length - 1; i++) {
-      final pair = '${tokens[i]} ${tokens[i + 1]}';
-      final s = _ratio(pair, cleanExpected);
-      if (s > best) best = s;
-    }
-    return best;
+    return _nameFromMrz(lines) ??
+        _nameFromLabels(lines) ??
+        _nameFallback(lines);
   }
 
-  String _normalize(String s) =>
-      s.toLowerCase().replaceAll(RegExp(r'[^a-zа-я0-9 ]'), '').trim();
-
-  List<String> _tokenize(String s) => _normalize(s)
-      .split(RegExp(r'\s+'))
-      .where((w) => w.length >= 3)
-      .toList();
-
-  double _ratio(String a, String b) {
-    if (a == b) return 1.0;
-    final la = a.length;
-    final lb = b.length;
-    if (la == 0 || lb == 0) return 0.0;
-    final dist = _levenshtein(a, b);
-    final maxLen = la > lb ? la : lb;
-    return 1.0 - dist / maxLen;
-  }
-
-  int _levenshtein(String a, String b) {
-    final m = a.length;
-    final n = b.length;
-    if (m == 0) return n;
-    if (n == 0) return m;
-    var prev = List<int>.generate(n + 1, (i) => i);
-    var curr = List<int>.filled(n + 1, 0);
-    for (var i = 1; i <= m; i++) {
-      curr[0] = i;
-      for (var j = 1; j <= n; j++) {
-        final cost = a[i - 1] == b[j - 1] ? 0 : 1;
-        final del = prev[j] + 1;
-        final ins = curr[j - 1] + 1;
-        final sub = prev[j - 1] + cost;
-        curr[j] = del < ins ? (del < sub ? del : sub) : (ins < sub ? ins : sub);
+  /// MRZ: строка вида `P<KAZSURNAME<<GIVEN<NAMES<<<<<<<<<<`.
+  String? _nameFromMrz(List<String> lines) {
+    for (final l in lines) {
+      final u = l.toUpperCase().replaceAll(' ', '');
+      if (!u.contains('<<')) continue;
+      // Отрезаем префикс типа документа и кода страны: P<KAZ, IDKAZ, …
+      var body = u;
+      final m = RegExp(r'^[A-Z0-9]{1,2}<?[A-Z]{3}').firstMatch(body);
+      if (m != null) body = body.substring(m.end);
+      final parts = body.split('<<');
+      if (parts.isEmpty) continue;
+      final surname = parts[0].replaceAll('<', ' ').trim();
+      final given =
+          parts.length > 1 ? parts[1].replaceAll('<', ' ').trim() : '';
+      final full =
+          '$given $surname'.replaceAll(RegExp(r'\s+'), ' ').trim();
+      if (full.length >= 4 && RegExp(r'^[A-Z ]+$').hasMatch(full)) {
+        return _titleCase(full);
       }
-      final tmp = prev;
-      prev = curr;
-      curr = tmp;
     }
-    return prev[n];
+    return null;
+  }
+
+  static const _nameLabels = [
+    'surname',
+    'given names',
+    'given name',
+    'name',
+    'тег', // тегі / тек
+    'аты',
+    'есім',
+    'фамилия',
+    'имя',
+    'отчество',
+  ];
+
+  String? _nameFromLabels(List<String> lines) {
+    final out = <String>[];
+    for (var i = 0; i < lines.length; i++) {
+      final low = lines[i].toLowerCase();
+      final isLabel = _nameLabels.any((k) => low.contains(k));
+      if (!isLabel) continue;
+      // Значение — после двоеточия на той же строке или на следующей.
+      String? value;
+      final colon = lines[i].indexOf(':');
+      if (colon >= 0 && colon < lines[i].length - 1) {
+        value = lines[i].substring(colon + 1).trim();
+      }
+      if ((value == null || value.isEmpty) && i + 1 < lines.length) {
+        value = lines[i + 1].trim();
+      }
+      if (value != null && _looksLikeName(value)) out.add(value);
+      if (out.length >= 2) break; // фамилия + имя достаточно
+    }
+    if (out.isEmpty) return null;
+    return _titleCase(out.join(' ').replaceAll(RegExp(r'\s+'), ' ').trim());
+  }
+
+  String? _nameFallback(List<String> lines) {
+    String? best;
+    var bestScore = 0;
+    for (final l in lines) {
+      if (!_looksLikeName(l)) continue;
+      final words = l.split(RegExp(r'\s+'));
+      if (words.length < 2 || words.length > 4) continue;
+      // Предпочитаем строки с большим числом заглавных букв (как в паспорте).
+      final score = l.replaceAll(RegExp(r'[^A-ZА-ЯЁ]'), '').length;
+      if (score > bestScore) {
+        bestScore = score;
+        best = l;
+      }
+    }
+    return best == null ? null : _titleCase(best.trim());
+  }
+
+  bool _looksLikeName(String s) {
+    final t = s.trim();
+    if (t.length < 4 || t.length > 40) return false;
+    if (RegExp(r'[0-9]').hasMatch(t)) return false;
+    final letters = RegExp(r'[A-Za-zА-Яа-яЁёҚқҒғҰұҮүӘәІіҢңӨөҺһ]')
+        .allMatches(t)
+        .length;
+    return letters >= t.length * 0.7;
+  }
+
+  String _titleCase(String s) => s
+      .toLowerCase()
+      .split(RegExp(r'\s+'))
+      .where((w) => w.isNotEmpty)
+      .map((w) => w[0].toUpperCase() + w.substring(1))
+      .join(' ');
+
+  // ── Сравнение лиц (мягкая геометрическая подсказка) ───────────────────
+
+  /// Грубая оценка «похожести» двух лиц по геометрии ключевых точек Vision.
+  /// Это НЕ настоящая биометрия (Cloud Vision её не предоставляет), а
+  /// нормированное сравнение пропорций лица. Используется как мягкая
+  /// подсказка о совпадении селфи и фото в документе.
+  double _faceSimilarity(dynamic faceA, dynamic faceB) {
+    final a = _normalizedLandmarks(faceA);
+    final b = _normalizedLandmarks(faceB);
+    if (a == null || b == null) return 0.0;
+    final keys = a.keys.where(b.containsKey).toList();
+    if (keys.length < 5) return 0.0;
+    var sum = 0.0;
+    for (final k in keys) {
+      final pa = a[k]!;
+      final pb = b[k]!;
+      final dx = pa[0] - pb[0];
+      final dy = pa[1] - pb[1];
+      sum += math.sqrt(dx * dx + dy * dy);
+    }
+    final meanDist = sum / keys.length;
+    // meanDist ~0 → идентичные пропорции; ~0.5+ → заметно разные.
+    return (1.0 - meanDist / 0.5).clamp(0.0, 1.0);
+  }
+
+  /// Точки лица в системе координат, выровненной по глазам: центр между
+  /// глазами = (0,0), расстояние между глазами = 1, линия глаз горизонтальна.
+  /// Так сравнение не зависит от масштаба, сдвига и поворота головы.
+  Map<String, List<double>>? _normalizedLandmarks(dynamic face) {
+    if (face is! Map) return null;
+    final list = face['landmarks'] as List?;
+    if (list == null || list.isEmpty) return null;
+    final raw = <String, List<double>>{};
+    for (final lm in list) {
+      if (lm is! Map) continue;
+      final type = lm['type'] as String?;
+      final pos = lm['position'] as Map?;
+      if (type == null || pos == null) continue;
+      final x = (pos['x'] as num?)?.toDouble();
+      final y = (pos['y'] as num?)?.toDouble();
+      if (x == null || y == null) continue;
+      raw[type] = [x, y];
+    }
+    final le = raw['LEFT_EYE'];
+    final re = raw['RIGHT_EYE'];
+    if (le == null || re == null) return null;
+    final cx = (le[0] + re[0]) / 2;
+    final cy = (le[1] + re[1]) / 2;
+    final ex = re[0] - le[0];
+    final ey = re[1] - le[1];
+    final eyeDist = math.sqrt(ex * ex + ey * ey);
+    if (eyeDist < 1e-3) return null;
+    final ang = math.atan2(ey, ex);
+    final cosA = math.cos(-ang);
+    final sinA = math.sin(-ang);
+    final out = <String, List<double>>{};
+    raw.forEach((k, p) {
+      final tx = (p[0] - cx) / eyeDist;
+      final ty = (p[1] - cy) / eyeDist;
+      out[k] = [
+        tx * cosA - ty * sinA,
+        tx * sinA + ty * cosA,
+      ];
+    });
+    return out;
   }
 }

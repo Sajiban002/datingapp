@@ -375,6 +375,12 @@ class _RoomChatPageState extends State<RoomChatPage> {
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
+                          if (room.isPrivate) ...[
+                            const SizedBox(width: 6),
+                            Icon(Icons.vpn_key_rounded,
+                                size: 13,
+                                color: theme.subtleText),
+                          ],
                           if (room.isClosed) ...[
                             const SizedBox(width: 6),
                             Icon(Icons.lock_rounded,
@@ -390,6 +396,7 @@ class _RoomChatPageState extends State<RoomChatPage> {
                       ),
                       Text(
                         '${room.occupancy}/${room.maxParticipants}'
+                        '${room.isPrivate ? ' · Приватная' : ''}'
                         '${room.isClosed ? ' · Закрыта' : ''}',
                         style: TextStyle(
                           fontSize: 11,
@@ -442,6 +449,17 @@ class _RoomChatPageState extends State<RoomChatPage> {
             ),
             onPressed: () => _toggleClosed(room),
           ),
+        if (room != null && room.createdBy == widget.me.uid)
+          IconButton(
+            tooltip: 'Пароль комнаты',
+            icon: Icon(
+              room.isPrivate
+                  ? Icons.vpn_key_rounded
+                  : Icons.vpn_key_outlined,
+              color: room.isPrivate ? AppColors.brand : theme.textColor,
+            ),
+            onPressed: () => _managePassword(room),
+          ),
         IconButton(
           tooltip: 'Выйти из комнаты',
           icon: Icon(Icons.logout_rounded, color: theme.textColor),
@@ -449,6 +467,140 @@ class _RoomChatPageState extends State<RoomChatPage> {
         ),
       ],
     );
+  }
+
+  /// Создатель управляет паролем комнаты: задать/сменить или убрать (сделать
+  /// открытой). Показывается из кнопки-ключа в шапке.
+  Future<void> _managePassword(RoomModel room) async {
+    final ctrl = TextEditingController();
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        final scheme = Theme.of(ctx).colorScheme;
+        return Padding(
+          padding: EdgeInsets.only(
+            left: 20,
+            right: 20,
+            top: 18,
+            bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.vpn_key_rounded, size: 20, color: scheme.primary),
+                  const SizedBox(width: 8),
+                  Text(
+                    room.isPrivate ? 'Пароль комнаты' : 'Сделать приватной',
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w600,
+                      color: scheme.onSurface,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                room.isPrivate
+                    ? 'Задайте новый пароль или сделайте комнату открытой.'
+                    : 'Введите пароль — войти смогут только те, кто его знает.',
+                style: TextStyle(
+                    fontSize: 13, color: scheme.onSurface.withOpacity(0.6)),
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: ctrl,
+                obscureText: true,
+                decoration: InputDecoration(
+                  hintText: 'Новый пароль (от 4 символов)',
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: () {
+                    final pw = ctrl.text.trim();
+                    if (pw.length < 4) {
+                      ScaffoldMessenger.of(ctx).showSnackBar(
+                        const SnackBar(
+                            content: Text('Пароль от 4 символов')),
+                      );
+                      return;
+                    }
+                    Navigator.pop(ctx);
+                    _applySetPassword(pw);
+                  },
+                  child: Text(
+                      room.isPrivate ? 'Сменить пароль' : 'Сделать приватной'),
+                ),
+              ),
+              if (room.isPrivate) ...[
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      _applyRemovePassword();
+                    },
+                    icon: const Icon(Icons.lock_open_rounded, size: 18),
+                    label: const Text('Сделать открытой (убрать пароль)'),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+    ctrl.dispose();
+  }
+
+  Future<void> _applySetPassword(String pw) async {
+    try {
+      await _rooms.setRoomPassword(
+        roomId: widget.roomId,
+        userId: widget.me.uid,
+        password: pw,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Пароль обновлён. Комната приватная.')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Ошибка: $e')));
+    }
+  }
+
+  Future<void> _applyRemovePassword() async {
+    try {
+      await _rooms.removeRoomPassword(
+        roomId: widget.roomId,
+        userId: widget.me.uid,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Комната снова открытая.')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('Ошибка: $e')));
+    }
   }
 
   Future<void> _confirmDeleteRoomMessage(String messageId) async {

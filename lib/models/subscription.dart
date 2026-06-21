@@ -203,10 +203,13 @@ class PaymentCard {
     if (d.startsWith('4')) return 'Visa';
     final two = d.length >= 2 ? int.tryParse(d.substring(0, 2)) ?? 0 : 0;
     final four = d.length >= 4 ? int.tryParse(d.substring(0, 4)) ?? 0 : 0;
-    if (two >= 51 && two <= 55) return 'Mastercard';
-    if (two >= 22 && two <= 27) return 'Mastercard';
     if (two == 34 || two == 37) return 'American Express';
+    // МИР (2200–2204) проверяем до диапазона Mastercard, иначе попадает в него.
     if (four >= 2200 && four <= 2204) return 'МИР';
+    if (two >= 51 && two <= 55) return 'Mastercard';
+    // Mastercard 2-series — 2221–2720 (не пересекается с МИР).
+    if (four >= 2221 && four <= 2720) return 'Mastercard';
+    if (d.startsWith('6')) return 'Discover';
     return 'Карта';
   }
 }

@@ -6,7 +6,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:dating_app/constants/colors.dart';
+import 'package:dating_app/theme/app_colors.dart';
 import 'package:dating_app/services/storage_service.dart';
 import 'package:dating_app/pages/verification_pending_page.dart';
 
@@ -79,7 +79,7 @@ class _ResubmitVerificationPageState extends State<ResubmitVerificationPage> {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(message),
-        backgroundColor: isError ? Colors.red : Colors.green,
+        backgroundColor: isError ? AppColors.error : AppColors.success,
         behavior: SnackBarBehavior.floating,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         duration: Duration(seconds: isError ? 4 : 2),
@@ -167,13 +167,11 @@ class _ResubmitVerificationPageState extends State<ResubmitVerificationPage> {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final muted = scheme.onSurface.withOpacity(0.55);
     return Scaffold(
-      backgroundColor: Colors.grey[50],
       appBar: AppBar(
         title: const Text('Верификация профиля'),
-        backgroundColor: Colors.white,
-        elevation: 0,
-        centerTitle: true,
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
@@ -184,27 +182,31 @@ class _ResubmitVerificationPageState extends State<ResubmitVerificationPage> {
               Container(
                 padding: const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                  color: Colors.orange[50],
+                  color: AppColors.warning.withOpacity(0.08),
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: Colors.orange[200]!),
+                  border:
+                      Border.all(color: AppColors.warning.withOpacity(0.35)),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Row(
                       children: [
-                        Icon(Icons.warning_amber_rounded, color: Colors.orange[700]),
+                        const Icon(Icons.warning_amber_rounded,
+                            color: AppColors.warning),
                         const SizedBox(width: 8),
-                        const Text(
+                        Text(
                           'Предыдущая попытка отклонена',
-                          style: TextStyle(fontWeight: FontWeight.bold),
+                          style: TextStyle(
+                              fontWeight: FontWeight.w600,
+                              color: scheme.onSurface),
                         ),
                       ],
                     ),
                     const SizedBox(height: 8),
                     Text(
                       'Причина: ${widget.previousRejectionReason}',
-                      style: TextStyle(color: Colors.orange[900]),
+                      style: TextStyle(color: scheme.onSurface.withOpacity(0.75)),
                     ),
                   ],
                 ),
@@ -215,33 +217,38 @@ class _ResubmitVerificationPageState extends State<ResubmitVerificationPage> {
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: Colors.blue[50],
+                color: AppColors.info.withOpacity(0.08),
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: Colors.blue[200]!),
+                border: Border.all(color: AppColors.info.withOpacity(0.3)),
               ),
               child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(Icons.info_outline, color: Colors.blue[700], size: 32),
+                  const Icon(Icons.info_outline_rounded,
+                      color: AppColors.info, size: 24),
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Требования к документам:',
+                          'Требования к документам',
                           style: TextStyle(
-                            color: Colors.blue[900],
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
+                            color: scheme.onSurface,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
                           ),
                         ),
                         const SizedBox(height: 8),
                         Text(
-                          '• Фото лица должно быть четким\n'
+                          '• Фото лица должно быть чётким\n'
                           '• Документ должен быть читаемым\n'
                           '• Все данные должны быть видны\n'
                           '• Фото не должны быть отредактированы',
-                          style: TextStyle(color: Colors.blue[800], fontSize: 13),
+                          style: TextStyle(
+                              color: scheme.onSurface.withOpacity(0.7),
+                              fontSize: 13,
+                              height: 1.5),
                         ),
                       ],
                     ),
@@ -252,14 +259,17 @@ class _ResubmitVerificationPageState extends State<ResubmitVerificationPage> {
 
             const SizedBox(height: 32),
 
-            const Text(
+            Text(
               'Фото вашего лица',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+              style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w600,
+                  color: scheme.onSurface),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
             Text(
               'Сделайте селфи для подтверждения личности',
-              style: TextStyle(fontSize: 14, color: Colors.grey[600]),
+              style: TextStyle(fontSize: 14, color: muted),
             ),
             const SizedBox(height: 12),
             GestureDetector(
@@ -267,9 +277,9 @@ class _ResubmitVerificationPageState extends State<ResubmitVerificationPage> {
               child: Container(
                 height: 200,
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: scheme.surface,
                   borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: Colors.grey[300]!),
+                  border: Border.all(color: Theme.of(context).dividerColor),
                   image: _verificationSelfie != null
                       ? DecorationImage(
                             image: kIsWeb
@@ -284,11 +294,13 @@ class _ResubmitVerificationPageState extends State<ResubmitVerificationPage> {
                           child: Column(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
-                              Icon(Icons.camera_alt, size: 48, color: Colors.grey[400]),
+                              Icon(Icons.camera_alt_rounded,
+                                  size: 44,
+                                  color: scheme.onSurface.withOpacity(0.3)),
                               const SizedBox(height: 8),
                               Text(
                                 'Сделать селфи',
-                                style: TextStyle(color: Colors.grey[600]),
+                                style: TextStyle(color: muted),
                               ),
                             ],
                           ),
@@ -314,14 +326,17 @@ class _ResubmitVerificationPageState extends State<ResubmitVerificationPage> {
 
             const SizedBox(height: 32),
 
-            const Text(
-              'Документ удостоверяющий личность',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+            Text(
+              'Документ, удостоверяющий личность',
+              style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w600,
+                  color: scheme.onSurface),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
             Text(
               'Паспорт или свидетельство о рождении',
-              style: TextStyle(fontSize: 14, color: Colors.grey[600]),
+              style: TextStyle(fontSize: 14, color: muted),
             ),
             const SizedBox(height: 12),
             GestureDetector(
@@ -329,9 +344,9 @@ class _ResubmitVerificationPageState extends State<ResubmitVerificationPage> {
               child: Container(
                 height: 200,
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: scheme.surface,
                   borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: Colors.grey[300]!),
+                  border: Border.all(color: Theme.of(context).dividerColor),
                   image: _verificationDocument != null
                       ? DecorationImage(
                             image: kIsWeb
@@ -346,11 +361,13 @@ class _ResubmitVerificationPageState extends State<ResubmitVerificationPage> {
                           child: Column(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
-                              Icon(Icons.badge_outlined, size: 48, color: Colors.grey[400]),
+                              Icon(Icons.badge_outlined,
+                                  size: 44,
+                                  color: scheme.onSurface.withOpacity(0.3)),
                               const SizedBox(height: 8),
                               Text(
                                 'Загрузить документ',
-                                style: TextStyle(color: Colors.grey[600]),
+                                style: TextStyle(color: muted),
                               ),
                             ],
                           ),
@@ -378,34 +395,18 @@ class _ResubmitVerificationPageState extends State<ResubmitVerificationPage> {
 
             SizedBox(
               width: double.infinity,
-              height: 56,
               child: ElevatedButton(
                 onPressed: _isLoading ? null : _submitVerification,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: hexToColor('#FF0D45'),
-                  disabledBackgroundColor: hexToColor('#FF0D45').withOpacity(0.6),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  elevation: 2,
-                ),
                 child: _isLoading
                     ? const SizedBox(
-                        height: 24,
-                        width: 24,
+                        height: 22,
+                        width: 22,
                         child: CircularProgressIndicator(
                           strokeWidth: 2.5,
                           valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
                         ),
                       )
-                    : const Text(
-                        'Отправить на проверку',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
+                    : const Text('Отправить на проверку'),
               ),
             ),
           ],

@@ -16,7 +16,7 @@ import 'package:flutter/material.dart';
 class FriendsSearchPage extends StatefulWidget {
   const FriendsSearchPage({super.key, this.initialTab = 0});
 
-  /// 0 — Поиск, 1 — Заявки, 2 — Друзья.
+  /// 0 — Поиск, 1 — Отправленные, 2 — Друзья.
   final int initialTab;
 
   @override
@@ -239,22 +239,6 @@ class _FriendsSearchPageState extends State<FriendsSearchPage>
     } catch (_) {}
   }
 
-  Future<void> _acceptIncoming(FriendRequest request) async {
-    try {
-      await _friendsSvc.acceptRequest(myUid: _myUid, fromUid: request.fromUid);
-      if (!mounted) return;
-      setState(() => _stateCache[request.fromUid] = FriendshipState.friends);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Теперь вы друзья, чат уже доступен')),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Не удалось принять заявку: $e')),
-      );
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -278,7 +262,7 @@ class _FriendsSearchPageState extends State<FriendsSearchPage>
           indicatorColor: scheme.primary,
           tabs: const [
             Tab(text: 'Поиск'),
-            Tab(text: 'Заявки'),
+            Tab(text: 'Отправленные'),
             Tab(text: 'Друзья'),
           ],
         ),
@@ -287,7 +271,7 @@ class _FriendsSearchPageState extends State<FriendsSearchPage>
         controller: _tab,
         children: [
           _buildSearchTab(scheme),
-          _buildIncomingTab(scheme),
+          _buildOutgoingTab(scheme),
           _buildFriendsTab(scheme),
         ],
       ),
@@ -381,80 +365,53 @@ class _FriendsSearchPageState extends State<FriendsSearchPage>
     );
   }
 
-  Widget _buildIncomingTab(ColorScheme scheme) {
+  /// Вкладка «Отправленные»: только исходящие заявки (которые отправил я).
+  /// Входящие запросы в друзья теперь живут в разделе «Сообщения».
+  Widget _buildOutgoingTab(ColorScheme scheme) {
     if (_myUid.isEmpty) return const SizedBox.shrink();
     return StreamBuilder<List<FriendRequest>>(
-      stream: _friendsSvc.watchIncoming(_myUid),
+      stream: _friendsSvc.watchOutgoing(_myUid),
       builder: (context, snap) {
-        return StreamBuilder<List<FriendRequest>>(
-          stream: _friendsSvc.watchOutgoing(_myUid),
-          builder: (context, outgoingSnap) {
-            final waiting = snap.connectionState == ConnectionState.waiting &&
-                outgoingSnap.connectionState == ConnectionState.waiting;
-            if (waiting) {
-              return Center(
-                child: CircularProgressIndicator(color: scheme.primary),
-              );
-            }
-            if (snap.hasError || outgoingSnap.hasError) {
-              return _emptyState(
-                scheme,
-                icon: Icons.error_outline_rounded,
-                title: 'Не удалось загрузить заявки',
-                subtitle: 'Проверьте соединение и попробуйте ещё раз.',
-              );
-            }
+        if (snap.connectionState == ConnectionState.waiting) {
+          return Center(
+            child: CircularProgressIndicator(color: scheme.primary),
+          );
+        }
+        if (snap.hasError) {
+          return _emptyState(
+            scheme,
+            icon: Icons.error_outline_rounded,
+            title: 'Не удалось загрузить заявки',
+            subtitle: 'Проверьте соединение и попробуйте ещё раз.',
+          );
+        }
 
-            final incoming = snap.data ?? const <FriendRequest>[];
-            final outgoing = outgoingSnap.data ?? const <FriendRequest>[];
-            if (incoming.isEmpty && outgoing.isEmpty) {
-              return _emptyState(
-                scheme,
-                icon: Icons.inbox_outlined,
-                title: 'Заявок пока нет',
-                subtitle:
-                    'Входящие и отправленные заявки будут появляться здесь сразу после действия.',
-              );
-            }
+        final outgoing = snap.data ?? const <FriendRequest>[];
+        if (outgoing.isEmpty) {
+          return _emptyState(
+            scheme,
+            icon: Icons.outbox_outlined,
+            title: 'Нет отправленных заявок',
+            subtitle:
+                'Найдите пользователя по нику и отправьте заявку — она появится здесь.',
+          );
+        }
 
-            return ListView(
-              padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
-              children: [
-                if (incoming.isNotEmpty) ...[
-                  _RequestsSectionTitle(
-                    title: 'Входящие',
-                    count: incoming.length,
-                  ),
-                  const SizedBox(height: 8),
-                  for (final r in incoming) ...[
-                    _IncomingRequestTile(
-                      request: r,
-                      onAccept: () => _acceptIncoming(r),
-                      onDecline: () => _friendsSvc.declineRequest(
-                        myUid: _myUid,
-                        fromUid: r.fromUid,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                  ],
-                ],
-                if (outgoing.isNotEmpty) ...[
-                  const SizedBox(height: 6),
-                  _RequestsSectionTitle(
-                    title: 'Отправленные',
-                    count: outgoing.length,
-                  ),
-                  const SizedBox(height: 8),
-                  _OutgoingRequestsList(
-                    requests: outgoing,
-                    fetchUsers: _friendsSvc.fetchFriends,
-                    onOpenProfile: _openProfile,
-                    onCancel: _cancelOutgoingUid,
-                  ),
-                ],
-              ],
-            );
-          },
+        return ListView(
+          padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
+          children: [
+            _RequestsSectionTitle(
+              title: 'Отправленные',
+              count: outgoing.length,
+            ),
+            const SizedBox(height: 8),
+            _OutgoingRequestsList(
+              requests: outgoing,
+              fetchUsers: _friendsSvc.fetchFriends,
+              onOpenProfile: _openProfile,
+              onCancel: _cancelOutgoingUid,
+            ),
+          ],
         );
       },
     );
@@ -1061,98 +1018,6 @@ class _FriendTile extends StatelessWidget {
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _IncomingRequestTile extends StatelessWidget {
-  final FriendRequest request;
-  final Future<void> Function() onAccept;
-  final Future<void> Function() onDecline;
-
-  const _IncomingRequestTile({
-    required this.request,
-    required this.onAccept,
-    required this.onDecline,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final hasAvatar =
-        request.fromAvatarUrl != null && request.fromAvatarUrl!.isNotEmpty;
-    return Container(
-      decoration: BoxDecoration(
-        color: scheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(14),
-      ),
-      padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
-      child: Row(
-        children: [
-          _SafeAvatar(
-            url: hasAvatar ? request.fromAvatarUrl : null,
-            radius: 24,
-            bg: scheme.primary.withOpacity(0.12),
-            fg: scheme.primary,
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  request.fromName?.isNotEmpty == true
-                      ? request.fromName!
-                      : '@${request.fromUsername ?? ""}',
-                  style: TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
-                    color: scheme.onSurface,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                ),
-                if (request.fromUsername != null) ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    '@${request.fromUsername}',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      color: scheme.onSurface.withOpacity(0.55),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          IconButton(
-            onPressed: onDecline,
-            icon: Icon(Icons.close_rounded,
-                color: scheme.onSurface.withOpacity(0.55)),
-            tooltip: 'Отклонить',
-          ),
-          ElevatedButton(
-            onPressed: onAccept,
-            style: ElevatedButton.styleFrom(
-              backgroundColor: scheme.primary,
-              foregroundColor: scheme.onPrimary,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              elevation: 0,
-              minimumSize: Size.zero,
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
-              ),
-            ),
-            child: const Text(
-              'Принять',
-              style: TextStyle(
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }

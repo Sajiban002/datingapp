@@ -54,6 +54,16 @@ class UserModel {
   final String? coverImageUrl;
   final List<String>? photoAlbum;
 
+  /// Кастомная обложка «карточки» пользователя — показывается на вкладке
+  /// «Карточка» и в ленте свайпа. Если не задана, используется аватар.
+  /// PRO/PLUS могут поставить сюда анимированный GIF ([cardIsAnimated] = true).
+  final String? cardImageUrl;
+  final bool cardIsAnimated;
+
+  /// Ключ рамки аватара-«кружка» (см. [AvatarFrame]). 'none' — без рамки.
+  /// PLUS открывает цветные кольца, PRO — анимированные (огонь, сердцебиение…).
+  final String avatarFrame;
+
   /// Раскладка фотоальбома (размеры/порядок плиток для сетки-конструктора).
   /// null/пусто — альбом показывается обычной сеткой 1×1.
   final List<AlbumTile>? albumLayout;
@@ -85,6 +95,10 @@ class UserModel {
 
   /// До какого момента действует платная подписка. null — бессрочно/нет.
   final DateTime? subscriptionUntil;
+
+  /// Подписка отменена пользователем: продление отключено, но доступ
+  /// сохраняется до [subscriptionUntil].
+  final bool subscriptionCancelled;
 
   /// Привязанная карта (маскированная) — для показа в настройках подписки.
   final PaymentCard? paymentCard;
@@ -118,6 +132,9 @@ class UserModel {
     this.avatarUrl,
     this.coverImageUrl,
     this.photoAlbum,
+    this.cardImageUrl,
+    this.cardIsAnimated = false,
+    this.avatarFrame = 'none',
     this.albumLayout,
     this.favoriteAlbums,
     required this.isProfileComplete,
@@ -135,6 +152,7 @@ class UserModel {
     this.showOnMap,
     this.subscriptionTier = SubscriptionTier.free,
     this.subscriptionUntil,
+    this.subscriptionCancelled = false,
     this.paymentCard,
     this.desirability = 1000.0,
     this.swipeCount = 0,
@@ -161,6 +179,9 @@ class UserModel {
   bool get isPlus => activeTier.atLeast(SubscriptionTier.plus);
   bool get isPro => activeTier == SubscriptionTier.pro;
 
+  /// Будет ли подписка продлеваться (false — если отменена пользователем).
+  bool get willRenew => activeTier.isPaid && !subscriptionCancelled;
+
   /// Честный статус «в сети»: учитывает приватность (showOnline), флаг
   /// присутствия и свежесть последней активности (≤ 2 минут). Если приложение
   /// убили без сброса флага — устаревший lastActive вернёт «офлайн».
@@ -180,6 +201,13 @@ class UserModel {
     if (photoAlbum != null && photoAlbum!.isNotEmpty) return photoAlbum!.first;
     return null;
   }
+
+  /// Есть ли у пользователя своя обложка карточки (отличная от аватара).
+  bool get hasCustomCard => cardImageUrl != null && cardImageUrl!.isNotEmpty;
+
+  /// Обложка для «карточки»: кастомная картинка/GIF, иначе — аватар или
+  /// первое фото альбома. Используется в ленте свайпа и на вкладке «Карточка».
+  String? get cardCover => hasCustomCard ? cardImageUrl : mainPhoto;
 
   String get verificationStatusEmoji => verificationStatus.emoji;
   String get verificationStatusName => verificationStatus.displayName;
@@ -210,6 +238,11 @@ class UserModel {
       photoAlbum: (data['photoAlbum'] as List<dynamic>?)
           ?.map((e) => e.toString())
           .toList(),
+      cardImageUrl: data['cardImageUrl'] as String?,
+      cardIsAnimated: data['cardIsAnimated'] == true,
+      avatarFrame: (data['avatarFrame'] as String?)?.trim().isNotEmpty == true
+          ? data['avatarFrame'] as String
+          : 'none',
       albumLayout: data['albumLayout'] is List
           ? AlbumLayout.parse(data['albumLayout'])
           : null,
@@ -246,6 +279,7 @@ class UserModel {
           SubscriptionTierX.fromRaw(data['subscriptionTier'] as String?),
       subscriptionUntil:
           (data['subscriptionUntil'] as Timestamp?)?.toDate(),
+      subscriptionCancelled: data['subscriptionCancelled'] as bool? ?? false,
       paymentCard: data['paymentCard'] is Map
           ? PaymentCard.fromMap(
               Map<String, dynamic>.from(data['paymentCard'] as Map))
@@ -273,6 +307,9 @@ class UserModel {
       if (avatarUrl != null) "avatarUrl": avatarUrl,
       if (coverImageUrl != null) "coverImageUrl": coverImageUrl,
       if (photoAlbum != null) "photoAlbum": photoAlbum,
+      if (cardImageUrl != null) "cardImageUrl": cardImageUrl,
+      "cardIsAnimated": cardIsAnimated,
+      "avatarFrame": avatarFrame,
       if (albumLayout != null)
         "albumLayout": AlbumLayout.serialize(albumLayout!),
       if (favoriteAlbums != null)
@@ -295,6 +332,7 @@ class UserModel {
       "subscriptionTier": subscriptionTier.raw,
       if (subscriptionUntil != null)
         "subscriptionUntil": Timestamp.fromDate(subscriptionUntil!),
+      "subscriptionCancelled": subscriptionCancelled,
       if (paymentCard != null) "paymentCard": paymentCard!.toMap(),
     };
   }
@@ -312,6 +350,9 @@ class UserModel {
     String? avatarUrl,
     String? coverImageUrl,
     List<String>? photoAlbum,
+    String? cardImageUrl,
+    bool? cardIsAnimated,
+    String? avatarFrame,
     List<AlbumTile>? albumLayout,
     List<FavoriteAlbum>? favoriteAlbums,
     bool? isProfileComplete,
@@ -329,6 +370,7 @@ class UserModel {
     bool? showOnMap,
     SubscriptionTier? subscriptionTier,
     DateTime? subscriptionUntil,
+    bool? subscriptionCancelled,
     PaymentCard? paymentCard,
     double? desirability,
     int? swipeCount,
@@ -348,6 +390,9 @@ class UserModel {
       avatarUrl: avatarUrl ?? this.avatarUrl,
       coverImageUrl: coverImageUrl ?? this.coverImageUrl,
       photoAlbum: photoAlbum ?? this.photoAlbum,
+      cardImageUrl: cardImageUrl ?? this.cardImageUrl,
+      cardIsAnimated: cardIsAnimated ?? this.cardIsAnimated,
+      avatarFrame: avatarFrame ?? this.avatarFrame,
       albumLayout: albumLayout ?? this.albumLayout,
       favoriteAlbums: favoriteAlbums ?? this.favoriteAlbums,
       isProfileComplete: isProfileComplete ?? this.isProfileComplete,
@@ -367,6 +412,8 @@ class UserModel {
       showOnMap: showOnMap ?? this.showOnMap,
       subscriptionTier: subscriptionTier ?? this.subscriptionTier,
       subscriptionUntil: subscriptionUntil ?? this.subscriptionUntil,
+      subscriptionCancelled:
+          subscriptionCancelled ?? this.subscriptionCancelled,
       paymentCard: paymentCard ?? this.paymentCard,
       desirability: desirability ?? this.desirability,
       swipeCount: swipeCount ?? this.swipeCount,

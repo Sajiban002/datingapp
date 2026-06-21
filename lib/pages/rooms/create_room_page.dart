@@ -18,6 +18,7 @@ class _CreateRoomPageState extends State<CreateRoomPage> {
   final _rooms = RoomService();
   final _titleCtrl = TextEditingController();
   final _descCtrl = TextEditingController();
+  final _passwordCtrl = TextEditingController();
 
   String _category = 'talk';
   int _maxParticipants = 8;
@@ -25,11 +26,13 @@ class _CreateRoomPageState extends State<CreateRoomPage> {
   bool _verifiedOnly = false;
   bool _sending = false;
   RoomJoinMode _joinMode = RoomJoinMode.open;
+  bool _isPrivate = false;
 
   @override
   void dispose() {
     _titleCtrl.dispose();
     _descCtrl.dispose();
+    _passwordCtrl.dispose();
     super.dispose();
   }
 
@@ -41,6 +44,10 @@ class _CreateRoomPageState extends State<CreateRoomPage> {
     }
     if (_verifiedOnly && !widget.me.hasVerificationBadge) {
       _toast('Фильтр «только верифицированные» доступен верифицированным.');
+      return;
+    }
+    if (_isPrivate && _passwordCtrl.text.trim().length < 4) {
+      _toast('Для приватной комнаты задайте пароль (от 4 символов).');
       return;
     }
     setState(() => _sending = true);
@@ -56,6 +63,8 @@ class _CreateRoomPageState extends State<CreateRoomPage> {
         genderFilter: _gender,
         verifiedOnly: _verifiedOnly,
         joinMode: _joinMode,
+        isPrivate: _isPrivate,
+        password: _isPrivate ? _passwordCtrl.text : null,
       );
       if (!mounted) return;
       Navigator.pushReplacement(
@@ -224,6 +233,47 @@ class _CreateRoomPageState extends State<CreateRoomPage> {
               color: secondary,
             ),
           ),
+          const SizedBox(height: 18),
+          _label('Тип комнаты'),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: _selectChip(
+                  label: '🌐 Открытая',
+                  selected: !_isPrivate,
+                  onTap: () => setState(() => _isPrivate = false),
+                  expanded: true,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _selectChip(
+                  label: '🔒 Приватная',
+                  selected: _isPrivate,
+                  onTap: () => setState(() => _isPrivate = true),
+                  expanded: true,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            _isPrivate
+                ? 'Войти можно только по паролю — его задаёте вы.'
+                : 'Комната видна всем и открыта для входа.',
+            style: TextStyle(fontSize: 12, color: secondary),
+          ),
+          if (_isPrivate) ...[
+            const SizedBox(height: 10),
+            TextField(
+              controller: _passwordCtrl,
+              obscureText: true,
+              maxLength: 32,
+              decoration:
+                  _inputDecoration(hint: 'Пароль комнаты (от 4 символов)'),
+            ),
+          ],
           const SizedBox(height: 18),
           _verifiedOnlySwitch(),
           const SizedBox(height: 28),

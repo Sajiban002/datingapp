@@ -99,6 +99,24 @@ class FirestoreService {
     }
   }
 
+  /// Обновляет обложку «карточки» пользователя. [cardUrl] = null сбрасывает
+  /// карточку на аватар по умолчанию. [animated] помечает GIF-обложку.
+  Future<void> updateUserCard(
+    String userId, {
+    String? cardUrl,
+    bool animated = false,
+  }) async {
+    try {
+      await _db.collection(_usersCollection).doc(userId).update({
+        'cardImageUrl': cardUrl ?? FieldValue.delete(),
+        'cardIsAnimated': cardUrl == null ? false : animated,
+      });
+    } catch (e, st) {
+      AppLogger.e(_tag, 'updateUserCard failed', error: e, stackTrace: st);
+      rethrow;
+    }
+  }
+
   Future<void> addPhotoToAlbum(String userId, String photoUrl) async {
     try {
       await _db.collection(_usersCollection).doc(userId).update({
@@ -236,6 +254,10 @@ class FirestoreService {
         if (shadowed.contains(doc.id)) continue;
 
         final data = doc.data();
+        // Незавершённые анкеты (регистрация без настройки профиля)
+        // в ленту не попадают.
+        if (data['isProfileComplete'] != true) continue;
+
         final name = (data['name'] as String?)?.trim() ?? '';
         if (name.isEmpty) continue;
 
@@ -546,6 +568,20 @@ class FirestoreService {
         );
   }
 
+  /// Сохраняет выбранную рамку аватара (поле `avatarFrame`). 'none' — снять.
+  Future<void> updateAvatarFrame(String uid, String frameId) async {
+    try {
+      await _db.collection(_usersCollection).doc(uid).set(
+        {'avatarFrame': frameId},
+        SetOptions(merge: true),
+      );
+      AppLogger.i(_tag, 'updateAvatarFrame: $uid → $frameId');
+    } catch (e, st) {
+      AppLogger.e(_tag, 'updateAvatarFrame failed', error: e, stackTrace: st);
+      rethrow;
+    }
+  }
+
   Future<void> recordSwipe(
     String currentUserId,
     String swipedUserId,
@@ -669,6 +705,43 @@ class FirestoreService {
             'read': false,
             'createdAt': FieldValue.serverTimestamp(),
           });
+        } catch (_) {
+          // Best-effort — like itself succeeded.
+        }
+
+        // Взаимный лайк: если получатель уже лайкал отправителя — это матч,
+        // уведомляем обоих отдельным баннером.
+        try {
+          final reverse = await _db
+              .collection(_likeRequestsCollection)
+              .where('senderId', isEqualTo: receiverId)
+              .where('receiverId', isEqualTo: senderId)
+              .limit(1)
+              .get();
+          if (reverse.docs.isNotEmpty) {
+            final sender = await getUserProfile(senderId);
+            final receiver = await getUserProfile(receiverId);
+            final batch = _db.batch();
+            batch.set(_db.collection('notifications').doc(), {
+              'userId': senderId,
+              'kind': 'match',
+              'fromUid': receiverId,
+              'title': 'Взаимный лайк!',
+              'body': 'У вас совпадение с ${receiver?.name ?? 'пользователем'}',
+              'read': false,
+              'createdAt': FieldValue.serverTimestamp(),
+            });
+            batch.set(_db.collection('notifications').doc(), {
+              'userId': receiverId,
+              'kind': 'match',
+              'fromUid': senderId,
+              'title': 'Взаимный лайк!',
+              'body': 'У вас совпадение с ${sender?.name ?? 'пользователем'}',
+              'read': false,
+              'createdAt': FieldValue.serverTimestamp(),
+            });
+            await batch.commit();
+          }
         } catch (_) {
           // Best-effort — like itself succeeded.
         }

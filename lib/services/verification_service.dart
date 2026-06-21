@@ -74,6 +74,7 @@ class VerificationService {
     required bool autoCheckPassed,
     required Map<String, dynamic> autoCheckData,
     String documentType = 'passport',
+    String? verifiedName,
   }) async {
     try {
       final selfieUrl =
@@ -88,7 +89,10 @@ class VerificationService {
       final now = FieldValue.serverTimestamp();
       final reason = autoCheckPassed
           ? null
-          : 'ML-проверка не пройдена. Документ или селфи не прошли распознавание.';
+          : 'Авто-проверка не пройдена. Документ или селфи не прошли распознавание.';
+      // Имя берём из документа (паспорта), а не из ника аккаунта.
+      final cleanName = verifiedName?.trim();
+      final hasName = cleanName != null && cleanName.isNotEmpty;
 
       await _db.collection(_requestsCollection).doc(userId).set({
         'userId': userId,
@@ -99,9 +103,10 @@ class VerificationService {
         'status': finalStatus,
         'autoCheckPassed': autoCheckPassed,
         'autoCheck': autoCheckData,
+        if (hasName) 'extractedName': cleanName,
         'submittedAt': now,
         'reviewedAt': now,
-        'reviewedBy': 'ml-kit',
+        'reviewedBy': 'vision',
         if (reason != null) 'reviewNotes': reason,
       });
 
@@ -111,6 +116,9 @@ class VerificationService {
         'verificationSubmittedAt': now,
         'verificationReviewedAt': now,
         'verificationNotes': reason,
+        // Подтверждённое имя из документа сохраняем при успешной проверке.
+        if (autoCheckPassed && hasName) 'verifiedName': cleanName,
+        if (autoCheckPassed && hasName) 'verifiedNameAt': now,
       });
 
       await _db.collection(_notificationsCollection).add({

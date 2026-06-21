@@ -18,6 +18,7 @@ import 'package:dating_app/services/call_service.dart';
 import 'package:dating_app/services/firestore_service.dart';
 import 'package:dating_app/services/in_app_banner_service.dart';
 import 'package:dating_app/services/mute_service.dart';
+import 'package:dating_app/services/notification_settings_service.dart';
 import 'package:dating_app/theme/app_colors.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/cupertino.dart';
@@ -131,6 +132,7 @@ class _MainNavigationPageState extends State<MainNavigationPage> {
               avatarUrl: u.avatarUrl,
               icon: Icons.circle,
               accentColor: const Color(0xFF2EE6A1),
+              category: NotifCategory.map,
               onTap: () => InAppBanner.navigatorKey.currentState?.push(
                 MaterialPageRoute(builder: (_) => UserInfoPage(user: u)),
               ),
@@ -222,6 +224,7 @@ class _MainNavigationPageState extends State<MainNavigationPage> {
     Color color;
     IconData icon;
     VoidCallback? onTap;
+    NotifCategory? category;
 
     switch (kind) {
       case 'verification_approved':
@@ -235,12 +238,14 @@ class _MainNavigationPageState extends State<MainNavigationPage> {
       case 'friend_request_accepted':
         color = AppColors.brand;
         icon = Icons.people_alt_rounded;
+        category = NotifCategory.friends;
         if (fromUid != null) onTap = () { _openUserProfile(fromUid); };
         break;
       case 'like_received':
       case 'match':
         color = AppColors.brand;
         icon = Icons.favorite_rounded;
+        category = NotifCategory.likes;
         if (fromUid != null) onTap = () { _openUserProfile(fromUid); };
         break;
       default:
@@ -255,6 +260,7 @@ class _MainNavigationPageState extends State<MainNavigationPage> {
       icon: icon,
       accentColor: color,
       onTap: onTap,
+      category: category,
     ));
 
     d.reference.update({'read': true}).catchError((_) {});
@@ -306,6 +312,7 @@ class _MainNavigationPageState extends State<MainNavigationPage> {
           avatarUrl: avatar,
           icon: Icons.chat_bubble_rounded,
           accentColor: AppColors.brand,
+          category: NotifCategory.personalMessages,
           onTap: () => _openChatFromBanner(
             chatId: c.id,
             otherUid: otherUid,

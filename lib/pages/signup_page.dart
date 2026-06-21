@@ -11,8 +11,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
-// Единый бренд-коралл (как в AppColors.brand) — без розового разнобоя.
-const _kPrimary = Color(0xFFF54E5E);
+// Единый бренд-акцент из темы — без дублирования hex-значений по страницам.
+const _kPrimary = AppColors.brand;
 
 class SignupPage extends StatefulWidget {
   const SignupPage({super.key});

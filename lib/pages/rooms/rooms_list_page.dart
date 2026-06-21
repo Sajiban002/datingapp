@@ -14,6 +14,9 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+/// Фильтр по типу комнаты в списке.
+enum _RoomPrivacyFilter { all, open, private }
+
 class RoomsListPage extends StatefulWidget {
   const RoomsListPage({super.key});
 
@@ -28,6 +31,7 @@ class _RoomsListPageState extends State<RoomsListPage> {
 
   String _searchQuery = '';
   bool _verifiedOnly = false;
+  _RoomPrivacyFilter _privacy = _RoomPrivacyFilter.all;
   UserModel? _me;
 
   @override
@@ -105,9 +109,19 @@ class _RoomsListPageState extends State<RoomsListPage> {
         _showInfo('Комната уже заполнена.');
         return;
       }
+      // Приватная комната — спрашиваем пароль перед входом.
+      String? password;
+      if (room.isPrivate) {
+        password = await _askRoomPassword(room);
+        if (password == null) return; // отмена
+      }
       try {
         final result = await _rooms.join(room,
-            userId: _me!.uid, userName: _me!.name ?? '');
+            userId: _me!.uid, userName: _me!.name ?? '', password: password);
+        if (result == JoinResult.wrongPassword) {
+          _showInfo('Неверный пароль от комнаты.');
+          return;
+        }
         if (result == JoinResult.pending) {
           _showInfo(
               'Заявка отправлена. Дождитесь одобрения создателя комнаты.');
@@ -135,6 +149,59 @@ class _RoomsListPageState extends State<RoomsListPage> {
       behavior: SnackBarBehavior.floating,
       backgroundColor: scheme.onSurface,
     ));
+  }
+
+  /// Диалог ввода пароля приватной комнаты. Возвращает введённый пароль
+  /// или null, если пользователь отменил.
+  Future<String?> _askRoomPassword(RoomModel room) async {
+    final ctrl = TextEditingController();
+    final scheme = Theme.of(context).colorScheme;
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(Icons.lock_rounded, size: 20),
+            SizedBox(width: 8),
+            Expanded(child: Text('Приватная комната')),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Чтобы войти в «${room.title}», введите пароль.',
+              style: TextStyle(
+                  fontSize: 13, color: scheme.onSurface.withOpacity(0.7)),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: ctrl,
+              obscureText: true,
+              autofocus: true,
+              decoration: const InputDecoration(
+                hintText: 'Пароль',
+                border: OutlineInputBorder(),
+              ),
+              onSubmitted: (v) => Navigator.pop(ctx, v),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Отмена'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text),
+            child: const Text('Войти'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    return result;
   }
 
   Future<void> _leaveRoom(RoomModel room) async {
@@ -220,6 +287,7 @@ class _RoomsListPageState extends State<RoomsListPage> {
       body: Column(
         children: [
           _buildSearchBar(),
+          _buildPrivacyFilter(),
           Expanded(child: _buildList()),
         ],
       ),
@@ -298,6 +366,67 @@ class _RoomsListPageState extends State<RoomsListPage> {
     );
   }
 
+  Widget _buildPrivacyFilter() {
+    final scheme = Theme.of(context).colorScheme;
+    final dividerColor = Theme.of(context).dividerColor;
+
+    Widget chip(String label, _RoomPrivacyFilter v, IconData icon) {
+      final active = _privacy == v;
+      return Padding(
+        padding: const EdgeInsets.only(right: 8),
+        child: GestureDetector(
+          onTap: () => setState(() => _privacy = v),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            decoration: BoxDecoration(
+              color: active
+                  ? scheme.primary.withOpacity(0.12)
+                  : scheme.surfaceContainerHighest,
+              borderRadius: BorderRadius.circular(999),
+              border:
+                  Border.all(color: active ? scheme.primary : dividerColor),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(icon,
+                    size: 14,
+                    color: active
+                        ? scheme.primary
+                        : scheme.onSurface.withOpacity(0.6)),
+                const SizedBox(width: 5),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                    color: active
+                        ? scheme.primary
+                        : scheme.onSurface.withOpacity(0.75),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      width: double.infinity,
+      color: scheme.surface,
+      padding: const EdgeInsets.fromLTRB(12, 2, 12, 10),
+      child: Row(
+        children: [
+          chip('Все', _RoomPrivacyFilter.all, Icons.apps_rounded),
+          chip('Открытые', _RoomPrivacyFilter.open, Icons.public_rounded),
+          chip('Приватные', _RoomPrivacyFilter.private, Icons.lock_rounded),
+        ],
+      ),
+    );
+  }
+
   Widget _buildList() {
     final myUid = _me?.uid;
     return StreamBuilder<List<RoomModel>>(
@@ -325,6 +454,13 @@ class _RoomsListPageState extends State<RoomsListPage> {
                   r.title.toLowerCase().contains(_searchQuery) ||
                   r.createdByName.toLowerCase().contains(_searchQuery))
               .toList();
+        }
+
+        // Фильтр по типу комнаты: открытые / приватные.
+        if (_privacy == _RoomPrivacyFilter.open) {
+          rooms = rooms.where((r) => !r.isPrivate).toList();
+        } else if (_privacy == _RoomPrivacyFilter.private) {
+          rooms = rooms.where((r) => r.isPrivate).toList();
         }
 
         if (rooms.isEmpty) {
@@ -527,6 +663,33 @@ class _RoomTileState extends State<_RoomTile> {
                                     fontSize: 10,
                                     fontWeight: FontWeight.w500,
                                     color: scheme.onSurface.withOpacity(0.5),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                        if (room.isPrivate) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: scheme.primary.withOpacity(0.10),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.lock_rounded,
+                                    size: 11, color: scheme.primary),
+                                const SizedBox(width: 3),
+                                Text(
+                                  'Приватная',
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w500,
+                                    color: scheme.primary,
                                   ),
                                 ),
                               ],

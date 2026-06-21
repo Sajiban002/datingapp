@@ -100,7 +100,7 @@ class _CheckoutPageState extends State<CheckoutPage> {
                   keyboardType: TextInputType.number,
                   inputFormatters: [
                     FilteringTextInputFormatter.digitsOnly,
-                    LengthLimitingTextInputFormatter(16),
+                    LengthLimitingTextInputFormatter(19),
                     _CardNumberFormatter(),
                   ],
                   onChanged: (v) {
@@ -238,7 +238,12 @@ class _CheckoutPageState extends State<CheckoutPage> {
 
   String? _validateNumber(String? v) {
     final digits = (v ?? '').replaceAll(' ', '');
-    if (digits.length < 16) return 'Введите 16 цифр карты';
+    if (digits.isEmpty) return 'Введите номер карты';
+    // Длина зависит от платёжной системы: American Express — 15 цифр,
+    // остальные — от 13 до 19 (стандарт ISO/IEC 7812).
+    final isAmex = digits.startsWith('34') || digits.startsWith('37');
+    final minLen = isAmex ? 15 : 13;
+    if (digits.length < minLen) return 'Введите номер карты полностью';
     if (!_luhnValid(digits)) return 'Неверный номер карты';
     return null;
   }
@@ -520,11 +525,20 @@ class _CardNumberFormatter extends TextInputFormatter {
   TextEditingValue formatEditUpdate(
       TextEditingValue oldValue, TextEditingValue newValue) {
     final digits = newValue.text.replaceAll(' ', '');
+    // American Express группируется 4-6-5, остальные карты — по 4 цифры.
+    final isAmex = digits.startsWith('34') || digits.startsWith('37');
+    final groups = isAmex ? const [4, 6, 5] : const [4, 4, 4, 4, 3];
     final buf = StringBuffer();
-    for (var i = 0; i < digits.length; i++) {
-      if (i != 0 && i % 4 == 0) buf.write(' ');
-      buf.write(digits[i]);
+    var idx = 0;
+    for (var g = 0; g < groups.length && idx < digits.length; g++) {
+      if (g != 0) buf.write(' ');
+      final end = (idx + groups[g]) > digits.length
+          ? digits.length
+          : idx + groups[g];
+      buf.write(digits.substring(idx, end));
+      idx = end;
     }
+    if (idx < digits.length) buf.write(digits.substring(idx));
     final text = buf.toString();
     return TextEditingValue(
       text: text,
