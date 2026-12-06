@@ -1,77 +1,75 @@
 # Spark
 
-Мобильное приложение для знакомств на Flutter и Firebase. Дипломный проект (AITU College, программная инженерия).
+A cross-platform dating app built with Flutter and Firebase. Diploma project (AITU College, Software Engineering).
 
-*A Flutter + Firebase dating app: swipes, real-time chat, voice and video calls, group rooms, a map of people nearby, subscriptions, document verification, server-side photo moderation and an admin panel.*
+## Features
 
-## Возможности
+**Matching**
+- Swipe-based profile feed with likes and mutual matches
+- Friend requests and search by username
+- Map of nearby users, respecting location and privacy settings
+- Profiles with photo album, cover image, avatar frames and music taste (Last.fm)
 
-**Знакомства**
-- Лента анкет со свайпами, лайки и взаимные совпадения
-- Заявки в друзья и поиск по имени пользователя
-- Карта людей рядом с учётом геолокации и настроек приватности
-- Профиль с фотоальбомом, обложкой, рамками аватара и любимой музыкой (Last.fm)
+**Communication**
+- Real-time one-to-one chat: photos, voice messages, video notes, stickers
+- Voice and video calls over WebRTC
+- Group rooms
+- Online presence, Do Not Disturb mode, per-chat mute
 
-**Общение**
-- Личные чаты в реальном времени: фото, голосовые сообщения, видеокружки, стикеры
-- Голосовые и видеозвонки на WebRTC
-- Комнаты для группового общения
-- Статус «в сети», режим «Не беспокоить», отключение уведомлений по чатам
+**Trust and safety**
+- Identity verification by ID document with manual review
+- Server-side image moderation: a Cloud Function checks every upload with Google Cloud Vision SafeSearch, deletes violating files and suspends the account after three strikes
+- Login throttling, spam protection, user blocking and reports
+- Firestore and Storage security rules
 
-**Безопасность**
-- Верификация личности по документу с ручной проверкой модератором
-- Серверная модерация фото: Cloud Function проверяет каждое загруженное изображение через Google Cloud Vision SafeSearch, удаляет запрещённое и банит аккаунт после трёх нарушений
-- Защита от перебора паролей и от спама, блокировка пользователей, жалобы
-- Правила доступа Firestore и Storage
+**Monetization**
+- Subscription paywall and checkout flow
 
-**Монетизация**
-- Подписка: экран оплаты (paywall) и оформление заказа
+**Admin panel** (separate entry point `lib/admin_main.dart`)
+- User management, reports, moderation queue, verification queue, auto-moderation monitoring
 
-**Админ-панель** (отдельная точка входа `lib/admin_main.dart`)
-- Пользователи, жалобы, модерация, очередь верификации, мониторинг автомодерации
+## Tech stack
 
-## Стек
-
-| Часть | Технологии |
+| Layer | Technologies |
 | --- | --- |
-| Мобильное приложение | Flutter (Dart 3), Provider |
-| Бэкенд | Firebase Auth, Cloud Firestore, Firebase Storage, Cloud Functions (Node.js) |
-| Звонки | WebRTC (`flutter_webrtc`) |
-| Карты и геолокация | Google Maps, Mapbox, geolocator |
-| Внешние API | Google Cloud Vision, Last.fm |
-| Тесты | `flutter_test` |
+| Mobile app | Flutter (Dart 3), Provider |
+| Backend | Firebase Auth, Cloud Firestore, Firebase Storage, Cloud Functions (Node.js) |
+| Calls | WebRTC (`flutter_webrtc`) |
+| Maps and location | Google Maps, Mapbox, geolocator |
+| External APIs | Google Cloud Vision, Last.fm |
+| Testing | `flutter_test` |
 
-## Структура
+## Project structure
 
 ```
 lib/
-  main.dart           приложение
-  admin_main.dart     админ-панель
-  pages/              экраны
-  services/           работа с Firebase и внешними API
-  models/             модели данных
-  widgets/ theme/     интерфейс
-  config/             ключи (*.example.dart — шаблоны)
-functions/            Cloud Functions: серверная модерация фото
-firestore.rules       правила доступа к базе
-storage.rules         правила доступа к файлам
-test/                 модульные тесты
+  main.dart           app entry point
+  admin_main.dart     admin panel entry point
+  pages/              screens
+  services/           Firebase and external API services
+  models/             data models
+  widgets/ theme/     UI components and theming
+  config/             API keys (*.example.dart are templates)
+functions/            Cloud Functions: server-side image moderation
+firestore.rules       Firestore security rules
+storage.rules         Storage security rules
+test/                 unit tests
 ```
 
-## Запуск
+## Getting started
 
-Нужны Flutter 3.x, аккаунт Firebase и Firebase CLI.
+Requirements: Flutter 3.x, a Firebase project, Firebase CLI.
 
 ```bash
 git clone https://github.com/Sajiban002/datingapp.git
 cd datingapp
 flutter pub get
 
-# подключить свой проект Firebase
+# connect your Firebase project
 dart pub global activate flutterfire_cli
 flutterfire configure
 
-# создать файлы с ключами по шаблонам
+# create key files from the templates
 cp lib/config/map_config.example.dart    lib/config/map_config.dart
 cp lib/config/lastfm_config.example.dart lib/config/lastfm_config.dart
 cp lib/config/vision_config.example.dart lib/config/vision_config.dart
@@ -79,22 +77,18 @@ cp lib/config/vision_config.example.dart lib/config/vision_config.dart
 flutter run
 ```
 
-Файлы с ключами и настройки Firebase не хранятся в репозитории (см. `.gitignore`).
+Key files and Firebase configuration are excluded from the repository (see `.gitignore`).
 
-Развёртывание серверной модерации описано в [functions/README.md](functions/README.md).
+Deployment of the moderation function is described in [functions/README.md](functions/README.md).
 
-## Тесты
+## Tests
 
 ```bash
 flutter test
 ```
 
-## Автор
+## License
 
-Батыр — [github.com/Sajiban002](https://github.com/Sajiban002)
+Copyright (c) 2026 Sajiban002. All rights reserved.
 
-## Лицензия
-
-© 2026 Batyr (Sajiban002). Все права защищены.
-
-Код открыт для просмотра как портфолио. Копировать, распространять или выдавать этот проект за свой без письменного разрешения автора нельзя.
+The source code is published for portfolio review only. Copying, redistributing or presenting this project as your own without written permission is not allowed.
